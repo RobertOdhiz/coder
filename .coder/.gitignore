@@ -1,0 +1,4 @@
+sessions/
+index.json
+*.tmp
+*.db

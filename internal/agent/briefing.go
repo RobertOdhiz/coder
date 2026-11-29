@@ -1,0 +1,212 @@
+package agent
+
+// The coder's first message: task, relevant files and symbols, and how to verify.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/RobertOdhiz/coder/internal/index"
+	"github.com/RobertOdhiz/coder/internal/ollama"
+	"github.com/RobertOdhiz/coder/internal/workspace"
+)
+
+// briefing builds the coder's first message: the task, the code it needs
+// (the whole project when it is small, otherwise the explorer's brief and
+// the files it read), how to verify, and the current test failure for
+// bug-fix tasks.
+func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) (string, error) {
+	first := ""
+	if a.prevTask != "" {
+		// Follow-ups ("now add tests for it") need the previous task.
+		first = "PREVIOUS TASK (this session): " + oneLine(a.prevTask, 300) + "\nITS RESULT: " + oneLine(a.prevSummary, 400)
+		if len(a.prevFiles) > 0 {
+			first += "\nFILES IT CHANGED: " + strings.Join(a.prevFiles, ", ")
+		}
+		first += "\n\n"
+	}
+	first += "TASK: " + task
+	if a.readOnly {
+		first += "\n\nINSTRUCTION: the user asked you NOT to change any files. Only read and search, then answer in finish."
+	}
+	mentioned := a.mentions(task)
+	if small := a.smallProject(); small != nil {
+		// Everything fits: an explorer pass would only cost time and add
+		// a second-hand summary the coder might trust over the code.
+		a.lastExplored = small
+		a.noExplore = true
+		if files := a.attachFiles(small); files != "" {
+			first += "\n\nPROJECT FILES (the whole project; numbered, between <<<FILE and >>>END; no changes have been made yet):" + files
+		}
+	} else if len(a.WS.Files(1)) > 0 {
+		// Files the user pointed at with @path are the best hint there is.
+		if len(mentioned) > 0 {
+			if files := a.attachFiles(mentioned); files != "" {
+				first += "\n\nFILES THE USER POINTED TO (numbered; between <<<FILE and >>>END):" + files
+			}
+		}
+		// Symbols named in the task tell both agents where to look first.
+		hint := ""
+		if a.idx != nil {
+			if syms := a.idx.Relevant(task, 10); len(syms) > 0 {
+				hint = "\n\nDEFINITIONS NAMED IN THE TASK (from the symbol index):\n" + index.Format(syms)
+				first += hint
+			}
+		}
+		// Scout the codebase first so the coder starts with a focused
+		// brief instead of spending its own context on exploration.
+		brief, err := a.explore(ctx, task+hint, events)
+		if ctx.Err() != nil {
+			return "", errors.New("interrupted")
+		}
+		a.lastExplored = mergeFiles(a.lastExplored, mentioned)
+		if err == nil && brief != "" {
+			first += "\n\nEXPLORER NOTES (a read-only agent's description of the code as it is NOW; no changes have been made yet, that is your job):\n" + brief
+			if files := a.attachFiles(a.lastExplored); files != "" {
+				first += "\n\nCURRENT FILE CONTENTS (numbered; between <<<FILE and >>>END):" + files
+			}
+		}
+	}
+	p := a.profile()
+	if len(p.Commands) > 0 || len(p.Hints) > 0 {
+		first += "\n\nHOW TO VERIFY:"
+		if len(p.Commands) > 0 {
+			// Backticks, not prose: a sentence's full stop after "./..."
+			// gets copied into the command as "./....".
+			first += "\n- Build/test commands (run each separately): `" + strings.Join(p.Commands, "`, `") + "`\n- They run automatically when you finish; the task is only accepted if they pass."
+		}
+		for _, h := range p.Hints {
+			first += "\n- " + h
+		}
+	}
+	if out := a.preflight(ctx, task, events); out != "" {
+		first += "\n\nCURRENT TEST OUTPUT (before any change):\n" + out
+	}
+	if ctx.Err() != nil {
+		return "", errors.New("interrupted")
+	}
+	return first, nil
+}
+
+// ForgetPrevious drops the follow-up context, so the next task starts
+// fresh.
+func (a *Agent) ForgetPrevious() { a.prevTask, a.prevSummary, a.prevFiles = "", "", nil }
+
+// refreshIndex loads the symbol index on first use and re-parses files
+// changed since the last task (including edits made outside coder).
+func (a *Agent) refreshIndex(events chan<- Event) {
+	if a.idx == nil {
+		a.idx = index.Load(a.WS.Root)
+	}
+	files := a.WS.Files(20000)
+	if len(files) > 500 {
+		events <- EvStatus{Text: "indexing"}
+	}
+	a.idx.Update(files)
+}
+
+var reMention = regexp.MustCompile(`(?:^|\s)@([^\s@,;:'"()]+)`)
+
+// mentions returns the existing files referenced in text as @path.
+func (a *Agent) mentions(text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range reMention.FindAllStringSubmatch(text, -1) {
+		p := strings.TrimRight(m[1], ".!?")
+		_, rel, err := a.WS.Resolve(p)
+		if err != nil || seen[rel] || a.WS.Current(rel) == nil {
+			continue
+		}
+		seen[rel] = true
+		out = append(out, rel)
+	}
+	return out
+}
+
+func mergeFiles(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range append(append([]string{}, a...), b...) {
+		if !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// smallProject returns all files when the whole project fits comfortably
+// in the prompt, else nil.
+func (a *Agent) smallProject() []string {
+	const maxFiles = 12
+	files := a.WS.Files(maxFiles + 1)
+	if len(files) == 0 || len(files) > maxFiles {
+		return nil
+	}
+	budget, total := a.outputCap(12*1024), 0
+	var out []string
+	for _, f := range files {
+		b, _, err := a.WS.ReadFile(f)
+		if err != nil {
+			continue // binaries etc. are listed in the tree anyway
+		}
+		total += len(b) + len(b)/4 // numbering overhead
+		if total > budget {
+			return nil
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// explore runs the read-only explorer role on a question and returns only
+// its final report; everything it read is discarded afterwards.
+func (a *Agent) explore(ctx context.Context, question string, events chan<- Event) (string, error) {
+	tree, _ := a.WS.Tree(".", treeLimit)
+	system := ollama.Message{Role: "system", Content: explorerRole.systemPrompt(tree, a.loadMemory())}
+	hist := []turn{{msg: ollama.Message{Role: "user", Content: "The coding agent has been asked:\n\"" + question +
+		"\"\nResearch the codebase so it can do this. Do not do it yourself; report what the code looks like now."}}}
+	a.filesRead = map[string]bool{}
+	report, err := a.loop(ctx, explorerRole, system, hist, events)
+	a.lastExplored = a.lastExplored[:0]
+	for f := range a.filesRead {
+		a.lastExplored = append(a.lastExplored, f)
+	}
+	sort.Strings(a.lastExplored)
+	a.filesRead = nil
+	if err == nil && len(a.lastExplored) > 0 {
+		report += "\n(Files the explorer read: " + strings.Join(a.lastExplored, ", ") + ")"
+	}
+	return report, err
+}
+
+// attachFiles returns the current content of small files the explorer
+// read, so the coder can copy exact lines for edit_file instead of
+// guessing from a summary. Bounded to ~a quarter of the context window.
+func (a *Agent) attachFiles(paths []string) string {
+	const perFile = 6 * 1024
+	budget := a.outputCap(16 * 1024)
+	var sb strings.Builder
+	for _, p := range paths {
+		b, rel, err := a.WS.ReadFile(p)
+		if err != nil || len(b) > perFile || sb.Len()+len(b) > budget {
+			continue
+		}
+		fmt.Fprintf(&sb, "\n<<<FILE %s\n%s>>>END %s\n", rel, workspace.Numbered(b), rel)
+	}
+	return sb.String()
+}
