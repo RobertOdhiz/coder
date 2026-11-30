@@ -77,8 +77,19 @@ func runHeadless(task string, ws *workspace.Workspace, client *ollama.Client, cf
 			fmt.Fprintf(log, "%-8s   denied: %s (pass -yes to allow)\n", "", firstLine(e.Detail))
 			e.Reply <- agent.Deny
 		case agent.EvQuestion:
-			fmt.Fprintf(log, "%-8s   question skipped: %s\n", "", firstLine(e.Text))
-			e.Reply <- ""
+			// Nobody to ask: take the coder's own recommendation if it gave one.
+			ans := ""
+			for _, o := range e.Options {
+				if o.Recommended {
+					ans = "I choose: " + o.Label
+				}
+			}
+			if ans == "" {
+				fmt.Fprintf(log, "%-8s   question skipped: %s\n", "", firstLine(e.Text))
+			} else {
+				fmt.Fprintf(log, "%-8s   question: %s -> %s (recommended)\n", "", firstLine(e.Text), ans)
+			}
+			e.Reply <- ans
 		case agent.EvDone:
 			fmt.Fprintf(log, "%s, %d %s\n", time.Since(start).Round(time.Second), changes, pluralS(changes, "change"))
 			if e.Err != nil {

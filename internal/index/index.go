@@ -171,6 +171,19 @@ func (ix *Index) Len() int {
 	return n
 }
 
+// All returns every indexed symbol name.
+func (ix *Index) All() []string {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	var out []string
+	for _, e := range ix.Files {
+		for _, s := range e.Symbols {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
 // Find returns symbols whose name matches q: exact matches first, then
 // case-insensitive, prefix and substring matches. A "Type.Method" query
 // also matches methods by their receiver.

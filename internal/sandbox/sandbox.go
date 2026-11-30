@@ -82,7 +82,9 @@ func home() string {
 	return h
 }
 
-func sbplQuote(s string) string { return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"` }
+func sbplQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
 
 // macProfile is a Seatbelt (SBPL) profile: everything is allowed except
 // network (localhost stays open for test servers) and file writes outside

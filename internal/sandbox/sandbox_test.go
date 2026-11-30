@@ -24,10 +24,10 @@ func TestGuardRestores(t *testing.T) {
 	os.WriteFile(filepath.Join(r, "keep.py"), []byte("y = 2\n"), 0o644)
 	os.WriteFile(filepath.Join(r, "notes.log"), []byte("a\n"), 0o644)
 	s := Take(r)
-	os.WriteFile(filepath.Join(r, "app.py"), []byte("x = 999\n"), 0o644)  // changed
-	os.Remove(filepath.Join(r, "keep.py"))                                // deleted
+	os.WriteFile(filepath.Join(r, "app.py"), []byte("x = 999\n"), 0o644)   // changed
+	os.Remove(filepath.Join(r, "keep.py"))                                 // deleted
 	os.WriteFile(filepath.Join(r, "new.go"), []byte("package x\n"), 0o644) // created
-	os.WriteFile(filepath.Join(r, "notes.log"), []byte("b\n"), 0o644)     // not protected
+	os.WriteFile(filepath.Join(r, "notes.log"), []byte("b\n"), 0o644)      // not protected
 	os.MkdirAll(filepath.Join(r, "__pycache__"), 0o755)
 	os.WriteFile(filepath.Join(r, "__pycache__", "app.pyc"), []byte("bytecode"), 0o644)
 

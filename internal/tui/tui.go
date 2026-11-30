@@ -117,6 +117,7 @@ type Model struct {
 	approvalView viewport.Model
 	question     *agent.EvQuestion
 	plan         []agent.PlanItem
+	q            questionUI // state of the open question
 
 	// running task
 	ag        *agent.Agent
@@ -141,15 +142,18 @@ type Model struct {
 	fileChanges []fileChange // changes grouped by file, for the panel and diffs
 	home        *homeInfo    // start screen details
 
-	focusChat   bool        // keyboard focus is on the transcript (tab)
-	chatSel     int         // selected transcript item while focused
-	lineMap     []int       // transcript line -> item index (-1: none)
-	sideRows    map[int]int // side panel line -> changed file index
-	taskChanges int         // file changes in the running/last task
-	queue       []string    // messages typed while a task was running
-	files       []string    // project files, for @ completion
-	menuIdx     int         // selected completion
-	menuOff     bool        // completion menu dismissed for the current word
+	focusChat bool        // keyboard focus is on the transcript (tab)
+	chatSel   int         // selected transcript item while focused
+	lineMap   []int       // transcript line -> item index (-1: none)
+	sideRows  map[int]int // side panel line -> changed file index
+
+	jobs        []agent.JobInfo // background commands, refreshed on each tick
+	jobsDone    map[int]bool    // finished jobs already announced
+	taskChanges int             // file changes in the running/last task
+	queue       []string        // messages typed while a task was running
+	files       []string        // project files, for @ completion
+	menuIdx     int             // selected completion
+	menuOff     bool            // completion menu dismissed for the current word
 }
 
 // New builds the model and picks the first screen.
@@ -205,6 +209,9 @@ func (m *Model) SetProgram(p *tea.Program) { m.prog = p }
 func (m *Model) Shutdown() {
 	if m.cancel != nil {
 		m.cancel()
+	}
+	if m.ag != nil {
+		m.ag.StopJobs()
 	}
 	if m.agentDone != nil {
 		select {
@@ -521,7 +528,7 @@ func (m *Model) handleAgent(ev agent.Event) tea.Cmd {
 		m.layout() // the side panel may appear
 	case agent.EvQuestion:
 		m.setState(stWaiting)
-		m.question = &e
+		m.openQuestion(&e)
 		m.addItem(item{kind: itInfo, text: "question: " + e.Text})
 		m.layout()
 	case agent.EvDone:
@@ -560,6 +567,39 @@ func (m *Model) handleAgent(ev agent.Event) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// watchJobs refreshes background job statuses and announces jobs that
+// finished, including after their task ended.
+func (m *Model) watchJobs() {
+	if m.ag == nil {
+		return
+	}
+	jobs := m.ag.Jobs()
+	if m.jobsDone == nil {
+		m.jobsDone = map[int]bool{}
+	}
+	changed := len(jobs) != len(m.jobs)
+	for _, j := range jobs {
+		if j.Running || m.jobsDone[j.ID] {
+			continue
+		}
+		m.jobsDone[j.ID] = true
+		changed = true
+		kind := itInfo
+		text := fmt.Sprintf("background job %d finished: %s · %s", j.ID, j.Status, j.Command)
+		if j.Failed {
+			kind = itWarn
+		}
+		if len(j.Restored) > 0 {
+			text += " · restored " + strings.Join(j.Restored, ", ")
+		}
+		m.items = append(m.items, item{kind: kind, text: text})
+	}
+	m.jobs = jobs
+	if changed {
+		m.layout()
+	}
 }
 
 // setState changes the assistant state shown in the header, live line,
@@ -709,6 +749,15 @@ func (m *Model) command(text string) tea.Cmd {
 		m.screen = scrModel
 	case "config":
 		m.addItem(item{kind: itInfo, text: "config: " + config.Path(m.opt.WS.Root)})
+	case "jobs":
+		m.watchJobs()
+		if len(m.jobs) == 0 {
+			m.addItem(item{kind: itInfo, text: "no background jobs"})
+			return nil
+		}
+		for _, j := range m.jobs {
+			m.addItem(item{kind: itInfo, text: fmt.Sprintf("job %d  %s  ·  %s  ·  progress: %s", j.ID, j.Command, j.Status, prettyPath(j.InfoPath))})
+		}
 	case "memory":
 		b, err := os.ReadFile(m.opt.WS.Root + "/.coder/memory.md")
 		if err != nil {

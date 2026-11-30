@@ -4,6 +4,7 @@ package agent
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -101,7 +102,6 @@ func cycle(sigs []string) int {
 var (
 	reChangeStep = regexp.MustCompile(`(?i)\b(add|create|write|implement|fix|update|export|modify|change|rename|remove|delete|refactor|replace|move|define)\b`)
 	reRunStep    = regexp.MustCompile(`(?i)\b(test|tests|run|verify|check|build)\b`)
-
 )
 
 func wasDone(plan []PlanItem, text string) bool {
@@ -213,4 +213,193 @@ func dedupe(xs []string) []string {
 		}
 	}
 	return out
+}
+
+// taskMode says what kind of request a task is, which decides the tools
+// and checks it gets.
+type taskMode int
+
+const (
+	modeChange   taskMode = iota // change the code: every tool and check
+	modeQuestion                 // a question about this project: read-only tools
+	modeGeneral                  // a general question: answer directly, no tools
+)
+
+var (
+	rePolite      = regexp.MustCompile(`(?i)^(please\s+)?(can|could|would|will)\s+you\b|^please\b`)
+	reWh          = regexp.MustCompile(`(?i)^(what|why|how|where|when|which|who|whose|explain|describe|tell me|show me|summari[sz]e|is|are|does|do|did|should|would|can i|could i|what's|whats)\b`)
+	reProjectRef  = regexp.MustCompile(`(?i)\b(this|our|my|the) (project|code|codebase|repo|repository|app|application|module|package|file|folder|function|class|test|tests|service|api|script)s?\b|\bhere\b|\bin (this|the) (project|repo|code)`)
+	reRunWords    = regexp.MustCompile(`(?i)\b(run|running|execute|test|tests|build|compile|benchmark|pass|passing|fail|failing)\b`)
+	reFileishWord = regexp.MustCompile(`[\w-]+\.[a-z]{1,5}\b`)
+)
+
+// classify decides the mode of a task. A request to change something
+// ("fix…", "can you add…?") is a change even when phrased as a question;
+// a question that names nothing in the project is general.
+func (a *Agent) classify(task string) taskMode {
+	t := strings.TrimSpace(task)
+	change := reNeedsChange.MatchString(t)
+	question := readOnlyTask(t)
+	switch {
+	case question:
+	case rePolite.MatchString(t):
+		question = !change
+	case reWh.MatchString(t):
+		question = true
+	case change:
+		question = false
+	default:
+		question = strings.HasSuffix(t, "?")
+	}
+	if !question {
+		return modeChange
+	}
+	if a.refersToProject(t) {
+		return modeQuestion
+	}
+	return modeGeneral
+}
+
+// refersToProject reports whether a question is about this project's
+// code: it @mentions a file, names a file or a symbol that exists here,
+// or says "this code", "our app" and the like.
+func (a *Agent) refersToProject(t string) bool {
+	if len(a.mentions(t)) > 0 || reProjectRef.MatchString(t) {
+		return true
+	}
+	if a.idx != nil && len(a.idx.Relevant(t, 1)) > 0 {
+		return true
+	}
+	// Words that are part of a name in this project ("discount" in
+	// apply_discount, "pricing" in pricing.py) mean the question is about it.
+	parts := a.nameParts()
+	for _, w := range reIdentWord.FindAllString(strings.ToLower(t), -1) {
+		if len(w) >= 4 && !commonWords[w] && parts[w] {
+			return true
+		}
+	}
+	names := map[string]bool{}
+	for _, f := range a.WS.Files(5000) {
+		names[strings.ToLower(f)] = true
+		names[strings.ToLower(filepath.Base(f))] = true
+	}
+	for _, w := range reFileishWord.FindAllString(strings.ToLower(t), -1) {
+		if names[w] {
+			return true
+		}
+	}
+	return false
+}
+
+// modeTools is the tool set for a mode.
+func modeTools(m taskMode, task string, all []string) []string {
+	switch m {
+	case modeGeneral:
+		return []string{ToolFinish}
+	case modeQuestion:
+		tools := []string{ToolFind, ToolSearch, ToolRead, ToolList}
+		if reRunWords.MatchString(task) {
+			tools = append(tools, ToolRun, ToolCheckJob)
+		}
+		return append(tools, ToolFinish)
+	}
+	return all
+}
+
+var (
+	reIdentWord = regexp.MustCompile(`[a-z][a-z0-9]+`)
+	reCamel     = regexp.MustCompile(`[A-Z]?[a-z0-9]+|[A-Z]+(?:[A-Z][a-z]|$)`)
+)
+
+// commonWords are too generic to tie a question to this project.
+var commonWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`what when where which that this with from into does have will would could should
+		there their about difference between explain work works working used using code file files function functions
+		class method main test tests type types value values string list error errors return returns make data`) {
+		commonWords[w] = true
+	}
+}
+
+// nameParts splits every symbol and file name in the project into its
+// lower-case words (snake_case, camelCase, file stems).
+func (a *Agent) nameParts() map[string]bool {
+	parts := map[string]bool{}
+	add := func(name string) {
+		for _, piece := range strings.FieldsFunc(name, func(r rune) bool { return r == '_' || r == '-' || r == '.' || r == '/' }) {
+			for _, w := range reCamel.FindAllString(piece, -1) {
+				parts[strings.ToLower(w)] = true
+			}
+		}
+	}
+	for _, f := range a.WS.Files(5000) {
+		add(strings.TrimSuffix(f, filepath.Ext(f)))
+	}
+	if a.idx != nil {
+		for _, s := range a.idx.All() {
+			add(s)
+		}
+	}
+	return parts
+}
+
+var (
+	reOptLead = regexp.MustCompile(`^\s*(?:[-*•]|\d+[.)]|[a-z][.)])\s*`)
+	reOptSep  = regexp.MustCompile(`\s+(?:—|–|-{1,2})\s+|:\s+`)
+	reRecTag  = regexp.MustCompile(`(?i)\s*[(\[]\s*recommended\s*[)\]]\s*`)
+)
+
+// ParseOptions reads ask_user options, one per line as "choice — why".
+// The first option is the recommended one unless another is marked
+// "(recommended)". Filler such as "None" or "Other" is dropped; "none"
+// alone means an open question.
+func ParseOptions(s string) []Option {
+	var out []Option
+	rec := -1
+	for _, l := range strings.Split(s, "\n") {
+		l = strings.TrimSpace(reOptLead.ReplaceAllString(l, ""))
+		if l == "" || emptyField(l) {
+			continue
+		}
+		if reRecTag.MatchString(l) {
+			rec = len(out)
+			l = strings.TrimSpace(reRecTag.ReplaceAllString(l, " "))
+		}
+		label, why := l, ""
+		if loc := reOptSep.FindStringIndex(l); loc != nil && loc[0] > 0 {
+			label, why = strings.TrimSpace(l[:loc[0]]), strings.TrimSpace(l[loc[1]:])
+		}
+		if label == "" || fillerOption(label) {
+			continue // "None", "Other": the user can always type an answer
+		}
+		out = append(out, Option{Label: label, Why: why})
+		if len(out) == 6 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	if rec < 0 || rec >= len(out) {
+		rec = 0
+	}
+	out[rec].Recommended = true
+	return out
+}
+
+func fillerOption(label string) bool {
+	switch strings.ToLower(strings.Trim(strings.TrimSpace(label), ".!")) {
+	case "none", "other", "no preference", "something else", "n/a", "not sure", "i don't know", "skip", "neither":
+		return true
+	}
+	return false
+}
+
+func isYes(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "yes", "y", "true", "multi", "multiple":
+		return true
+	}
+	return false
 }

@@ -95,7 +95,7 @@ The badge, spinner and input border share one colour per state, so you can tell 
 
 ### Seeing how it thinks, and what changed
 
-`ctrl+t` shows the reasoning behind every step. `ctrl+o` shows details: command output, and for edits just the lines that changed. `ctrl+d` opens the full diff of a file: all of this session's changes to it against the original.
+Every step is one row. Click a row (or `tab` into the transcript, `↑↓`, `enter`) to expand it: the full command and its complete output, the whole diff of an edit, what a search found, and the reasoning behind the step. Click again to collapse it. `ctrl+t` shows the reasoning for every step, `ctrl+o` expands every row, and `ctrl+d` opens the full diff of a file: all of this session's changes to it against the original. To select text with the mouse, hold Option (macOS) or Shift while dragging.
 
 ![Thinking and details shown](docs/images/details.png)
 
@@ -106,6 +106,26 @@ The badge, spinner and input border share one colour per state, so you can tell 
 Type `@` to point at a file; `tab` completes the path. The file's contents go straight to the agents, which is the most reliable way to get accurate results in a large project. Type `/` for commands.
 
 ![File and command completion](docs/images/menus.png)
+
+### Questions and decisions
+
+coder answers in the way the request needs:
+
+- **General questions** ("what is a goroutine?") are answered directly, without tools.
+- **Questions about the project** ("how is the discount applied?") are answered from the code, read-only, quoting the relevant lines and where they are.
+- **Changes** ("fix…", "can you add…?") get the full set of agents and checks.
+
+If you say not to change anything ("don't change any files", "read-only", "just explain"), coder enforces it: editing tools are removed and commands need your approval.
+
+When a change needs a decision only you can make, coder asks with options: its recommendation first, a reason for each, single or multiple choice, and a row to type your own answer. You review the answer before it is sent. It is meant for real decisions, so it asks at most three times per task.
+
+### The final report
+
+Every change ends with a short report: what was done, what could not be done, what coder was unsure about, and what to do next. A **Checked** line, written by coder rather than the model, lists the tests that actually ran and passed and whether the reviewer approved, so "the tests pass" is never just a claim.
+
+### Long commands run in the background
+
+A command still running after 30 seconds (or when you press `ctrl+g`) continues in the background. Its output goes to `.coder/jobs/…log` and a short progress file next to it is rewritten every 30 seconds. The agent carries on with work that does not depend on it and waits for the result only when it needs it; you can keep typing other requests meanwhile. Running jobs appear in the side panel, and `/jobs` lists them.
 
 ### Approvals
 
@@ -125,6 +145,8 @@ Edits are applied straight away (and can be undone). Deleting files and running 
 | `ctrl+o` | Show or hide details |
 | `ctrl+d` | Diff of the selected or last changed file |
 | `ctrl+z` | Undo the last change |
+| `ctrl+g` | Move a running command to the background |
+| click / `tab` `enter` | Expand or collapse a step |
 | `tab` | Move to the changed files panel (`↑↓` select, `enter` diff) |
 | `ctrl+b` | Show or hide the side panel |
 | `?` | All shortcuts |
@@ -137,6 +159,7 @@ Edits are applied straight away (and can be undone). Deleting files and running 
 | `/new` | Start fresh. Otherwise follow-ups such as "now add a docstring" know about the previous task |
 | `/undo`, `/diff` | Undo or show the last change |
 | `/model` | Switch model |
+| `/jobs` | Background jobs and their progress files |
 | `/memory` | Show notes kept from earlier tasks |
 | `/config` | Where the config file is |
 | `/clear`, `/quit` | Clear the screen, quit |
@@ -186,6 +209,7 @@ A symbol index (`.coder/index.json`) lets both agents jump straight to a definit
 
 - File access is limited to the folder you opened. Paths that escape it, including through symlinks, are refused. `.git` and `.coder` are never touched.
 - Edits are applied straight away and can be undone with `ctrl+z`. Deletes and shell commands ask first, except build and test tools on the allow list. Installing packages always asks, even for allow-listed tools.
+- Commands run in a sandbox. They have no network access and cannot write outside the project, tool caches and temp folders; `.git` and `.coder` are read-only to them (macOS: `sandbox-exec`; Linux: `bubblewrap` if installed). On top of that, on every platform including Windows, coder snapshots the project's source and config files before a command and restores anything the command changed, deleted or created, so a test or build script cannot alter your code. Package installs you approve run outside the sandbox because they need the network.
 - Every step is written to a journal before it runs. If coder is closed or crashes in the middle of a task, it offers to resume next time.
 - Before each task coder reads free memory and sizes the model's context and CPU threads so it runs alongside your other apps. Only one model is ever loaded, and Ollama unloads it when idle.
 
@@ -199,6 +223,8 @@ keep_alive = "5m"       # how long Ollama keeps the model loaded when idle
 max_steps = 40          # tool steps per task
 num_ctx = 0             # context size; 0 picks one from free memory
 no_review = false       # skip the reviewer agent (faster, less reliable)
+no_sandbox = false      # run commands without the sandbox and source guard
+sandbox_network = false # let sandboxed commands use the network
 allowed_commands = ["go", "npm", "python3", "pytest"]  # run without asking
 
 [approve]
@@ -207,7 +233,7 @@ deletes = false
 commands = false
 ```
 
-Other files in `.coder/`: `memory.md` keeps short notes on past tasks for later sessions, `index.json` is the symbol index, and `sessions/` holds the journals of the last 10 sessions. All but the config are git-ignored.
+Other files in `.coder/`: `memory.md` keeps short notes on past tasks for later sessions, `index.json` is the symbol index, `sessions/` holds the journals of the last 10 sessions, and `jobs/` the output and progress of recent commands. All but the config are git-ignored.
 
 Environment: `OLLAMA_HOST` if Ollama is not on `127.0.0.1:11434`; `CODER_DEBUG=1` writes raw model replies to `debug.log` in the session folder.
 
@@ -238,6 +264,7 @@ go build -o bin/coder ./cmd/coder
 | `internal/agent` | Agent roles, the tool loop, edit repairs and guards |
 | `internal/verify` | Syntax checks, build and test detection, hygiene checks, Go import fixes |
 | `internal/index` | The symbol index |
+| `internal/sandbox` | Sandboxed commands, the source guard and background jobs |
 | `internal/workspace` | Sandboxed, atomic file operations |
 | `internal/journal` | Crash recovery and undo |
 | `internal/sysinfo` | Memory detection and context sizing |

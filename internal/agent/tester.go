@@ -169,7 +169,8 @@ func (a *Agent) testGate(ctx context.Context, events chan<- Event) string {
 			return ""
 		}
 		events <- EvStatus{Text: "tester running " + c}
-		out, code, err := a.WS.Run(ctx, c, commandTimeout)
+		rr := a.runCommand(ctx, c, events, false, false)
+		out, code, err := rr.out, rr.code, rr.err
 		if ctx.Err() != nil {
 			return ""
 		}
@@ -278,7 +279,8 @@ func (a *Agent) preflight(ctx context.Context, task string, events chan<- Event)
 			return ""
 		}
 		events <- EvStatus{Text: "tester running " + c}
-		out, code, err := a.WS.Run(ctx, c, commandTimeout)
+		rr := a.runCommand(ctx, c, events, false, false)
+		out, code, err := rr.out, rr.code, rr.err
 		if err != nil || ctx.Err() != nil {
 			return ""
 		}

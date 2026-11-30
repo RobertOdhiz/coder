@@ -22,6 +22,9 @@ func (a *Agent) execute(ctx context.Context, r *role, act Action, events chan<- 
 	if a.readOnly && (act.Tool == ToolWrite || act.Tool == ToolEdit || act.Tool == ToolDelete) {
 		return "", errors.New("the user asked you not to change any files; answer from what you found instead")
 	}
+	if !a.allowed(r, act.Tool) {
+		return "", fmt.Errorf("%s is not needed for this request; answer with what you have", act.Tool)
+	}
 	need := func(field, val string) error {
 		if strings.TrimSpace(val) == "" {
 			return fmt.Errorf("%s requires %q", act.Tool, field)
@@ -81,7 +84,7 @@ func (a *Agent) execute(ctx context.Context, r *role, act Action, events chan<- 
 		}
 		a.asked[q] = true
 		reply := make(chan string, 1)
-		events <- EvQuestion{Text: act.Message, Reply: reply}
+		events <- EvQuestion{Text: act.Message, Options: ParseOptions(act.Options), Multi: isYes(act.Multi), Reply: reply}
 		select {
 		case ans := <-reply:
 			if strings.TrimSpace(ans) == "" {
@@ -91,6 +94,9 @@ func (a *Agent) execute(ctx context.Context, r *role, act Action, events chan<- 
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
+
+	case ToolCheckJob:
+		return a.checkJob(ctx, act.Message)
 
 	case ToolList:
 		p := act.Path
@@ -263,16 +269,19 @@ func (a *Agent) execute(ctx context.Context, r *role, act Action, events chan<- 
 			}
 		}
 		events <- EvStatus{Text: "running " + firstLine(act.Command)}
-		out, code, err := a.WS.Run(ctx, act.Command, commandTimeout)
-		if err != nil {
-			return out, err
+		// Approved installs need the network, so they run outside the
+		// sandbox; everything else is sandboxed and guarded.
+		unsandboxed := isInstall(act.Command)
+		rr := a.runCommand(ctx, act.Command, events, true, unsandboxed)
+		if rr.err != nil {
+			return rr.out, rr.err
 		}
-		if strings.TrimSpace(out) == "" {
-			out = "(no output)"
+		if rr.backgrounded {
+			return backgroundNote(rr.job), nil
 		}
 		a.runCount++
-		a.lastRun = fmt.Sprintf("$ %s\nexit code %d\n%s", act.Command, code, truncate(out, 1500))
-		res := fmt.Sprintf("exit code %d\n%s", code, out)
+		a.lastRun = fmt.Sprintf("$ %s\nexit code %d\n%s", act.Command, rr.code, truncate(rr.out, 1500))
+		res := describeRun(rr, !unsandboxed && !a.Config.NoSandbox)
 		if f, ok := a.checker().ScriptRunsNoTests(act.Command); ok {
 			res += "\nNOTE: " + f + " only defines test_ functions, so running it as a script executed no tests. Use a test runner (see HOW TO VERIFY)."
 			a.lastRun += "\n(no tests were executed: the file only defines test functions)"
@@ -336,6 +345,7 @@ func (a *Agent) record(ch workspace.Change, events chan<- Event) journal.Change 
 			delete(a.taskCreated, ch.Path)
 		}
 	}
+	a.noteWrite(ch.Path)
 	jc, err := a.Journal.RecordChange(ch, add, rem, diff)
 	if err != nil {
 		events <- EvStatus{Text: "warning: could not journal change: " + err.Error()}

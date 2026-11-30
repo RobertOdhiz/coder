@@ -96,3 +96,73 @@ func TestExpandRow(t *testing.T) {
 		t.Fatal("click should collapse the row")
 	}
 }
+
+func key(s string) tea.KeyMsg {
+	switch s {
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "up":
+		return tea.KeyMsg{Type: tea.KeyUp}
+	case "down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	case " ":
+		return tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+}
+
+func newQuestionModel(multi bool) (*Model, chan string) {
+	m := New(Options{})
+	m.screen, m.width, m.height = scrMain, 100, 40
+	reply := make(chan string, 1)
+	m.openQuestion(&agent.EvQuestion{Text: "Which database?", Multi: multi, Reply: reply, Options: []agent.Option{
+		{Label: "SQLite", Why: "no server needed", Recommended: true},
+		{Label: "PostgreSQL", Why: "scales"},
+	}})
+	return m, reply
+}
+
+func TestQuestionSingleChoice(t *testing.T) {
+	m, reply := newQuestionModel(false)
+	view := m.viewQuestion()
+	for _, want := range []string{"Which database?", "SQLite", "recommended", "no server needed", "Type your own answer"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view missing %q", want)
+		}
+	}
+	m.questionKey(key("down"))
+	m.questionKey(key("enter")) // choose PostgreSQL -> review
+	if !m.q.review || !strings.Contains(m.viewQuestion(), "YOUR ANSWER") {
+		t.Fatal("enter should open the review")
+	}
+	m.questionKey(key("esc")) // back to change it
+	m.questionKey(key("up"))
+	m.questionKey(key("enter"))
+	m.questionKey(key("enter")) // submit
+	if got := <-reply; got != "I choose: SQLite" {
+		t.Fatalf("answer = %q", got)
+	}
+}
+
+func TestQuestionMultiAndTyped(t *testing.T) {
+	m, reply := newQuestionModel(true)
+	m.questionKey(key(" "))
+	m.questionKey(key("down"))
+	m.questionKey(key(" "))
+	m.questionKey(key("enter"))
+	m.questionKey(key("enter"))
+	if got := <-reply; got != "I choose: SQLite; PostgreSQL" {
+		t.Fatalf("multi answer = %q", got)
+	}
+	m, reply = newQuestionModel(false)
+	for _, r := range "redis" { // typing goes straight to "your own answer"
+		m.questionKey(key(string(r)))
+	}
+	m.questionKey(key("enter"))
+	m.questionKey(key("enter"))
+	if got := <-reply; got != "redis" {
+		t.Fatalf("typed answer = %q", got)
+	}
+}

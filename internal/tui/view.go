@@ -105,8 +105,7 @@ func (m *Model) viewBottom() string {
 	case m.approval != nil:
 		parts = append(parts, m.viewApproval())
 	case m.question != nil:
-		q := sOrange.Bold(true).Render("coder asks") + "\n" + sText.Render(m.question.Text)
-		parts = append(parts, m.box(q+"\n\n"+m.input.View(), cOrange))
+		parts = append(parts, m.viewQuestion())
 	default:
 		parts = append(parts, m.box(m.input.View(), m.inputBorder()))
 	}
@@ -177,13 +176,15 @@ func (m *Model) hints() []hint {
 	case m.approval != nil:
 		return []hint{{"y", "allow"}, {"a", "always"}, {"n", "deny"}, {"↑↓", "scroll"}}
 	case m.question != nil:
-		return []hint{{"enter", "answer"}, {"esc", "skip"}}
+		return m.questionHints()
 	case len(m.suggestions()) > 0:
 		return []hint{{"tab", "complete"}, {"↑↓", "select"}, {"enter", "choose"}, {"esc", "close"}}
 	case m.focusChat:
 		return []hint{{"↑↓", "select step"}, {"enter", "expand / collapse"}, {"tab", "changed files"}, {"esc", "back to input"}}
 	case m.focusSide:
 		return []hint{{"↑↓", "select"}, {"enter", "diff"}, {"u", "undo"}, {"tab", "back"}}
+	case m.st == stRunning:
+		return []hint{{"ctrl+g", "run in background"}, {"esc", "stop"}, {"enter", "queue"}, {"ctrl+t", "thinking"}, {"?", "help"}}
 	case m.st.busy():
 		return []hint{{"esc", "stop"}, {"enter", "queue"}, {"ctrl+t", "thinking"}, {"ctrl+o", "details"}, {"ctrl+d", "diff"}, {"?", "help"}}
 	}
@@ -668,6 +669,22 @@ func (m *Model) viewSide(w, h int) string {
 		}
 		lines = append(lines, "")
 	}
+	if len(m.jobs) > 0 {
+		lines = append(lines, spread(sSection.Render("JOBS"), sDim.Render("ctrl+g backgrounds"), inner))
+		for _, j := range m.jobs {
+			icon := sYellow.Render("●")
+			switch {
+			case !j.Running && j.Failed:
+				icon = sRed.Render("✗")
+			case !j.Running:
+				icon = sGreen.Render("✓")
+			}
+			status := sDim.Render(j.Status)
+			name := truncRight(fmt.Sprintf("%d %s", j.ID, j.Command), inner-lipgloss.Width(status)-4)
+			lines = append(lines, spread(icon+" "+sText.Render(name), status, inner))
+		}
+		lines = append(lines, "")
+	}
 	if len(m.fileChanges) > 0 {
 		lines = append(lines, spread(sSection.Render("CHANGED FILES"), sDim.Render(fmt.Sprint(len(m.fileChanges))), inner))
 		rows := max(1, h-len(lines)-1)
@@ -766,6 +783,7 @@ func (m *Model) viewHelp() string {
 		{"ctrl+b", "show or hide the side panel"},
 		{"ctrl+d", "diff of the selected or last change"},
 		{"ctrl+z", "undo the last change"},
+		{"ctrl+g", "move a running command to the background"},
 		{"pgup pgdn", "scroll"},
 		{"ctrl+l", "clear"},
 		{"ctrl+c ×2", "quit"},

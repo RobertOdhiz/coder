@@ -29,6 +29,8 @@ func describe(a Action) string {
 		return "search " + oneLine(a.Pattern, 60)
 	case ToolFind:
 		return "find " + oneLine(a.Pattern, 60)
+	case ToolCheckJob:
+		return "wait job " + oneLine(a.Message, 10)
 	case ToolWrite:
 		return "write " + a.Path
 	case ToolEdit:
@@ -92,14 +94,15 @@ func without(tools []string, drop string) []string {
 	return out
 }
 
-// schemaFor returns the output schema for r. The coder loses explore
-// when it already has every file, and every tool that changes files when
-// the user asked for no changes, so it cannot disobey either way.
-func (a *Agent) schemaFor(r *role) json.RawMessage {
-	if r != coderRole || (!a.noExplore && !a.readOnly) {
-		return r.schema
+// tools is the coder's tool set for the current task: what its mode
+// needs (a general question gets only finish), minus explore when the
+// coder already has every file, minus every file-changing tool when the
+// user asked for no changes.
+func (a *Agent) tools(r *role) []string {
+	if r != coderRole {
+		return r.tools
 	}
-	tools := r.tools
+	tools := modeTools(a.mode, a.task, r.tools)
 	if a.noExplore {
 		tools = without(tools, ToolExplore)
 	}
@@ -107,6 +110,25 @@ func (a *Agent) schemaFor(r *role) json.RawMessage {
 		for _, t := range []string{ToolWrite, ToolEdit, ToolDelete} {
 			tools = without(tools, t)
 		}
+	}
+	return tools
+}
+
+func (a *Agent) allowed(r *role, tool string) bool {
+	for _, t := range a.tools(r) {
+		if t == tool {
+			return true
+		}
+	}
+	return false
+}
+
+// schemaFor returns the output schema for r, limited to a.tools(r), so
+// the model cannot pick a tool the task does not allow.
+func (a *Agent) schemaFor(r *role) json.RawMessage {
+	tools := a.tools(r)
+	if len(tools) == len(r.tools) {
+		return r.schema
 	}
 	key := strings.Join(tools, ",")
 	if s, ok := a.schemas[key]; ok {

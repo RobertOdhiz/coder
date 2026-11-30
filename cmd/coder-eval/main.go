@@ -135,7 +135,13 @@ func runOne(client *ollama.Client, t task, dir, model string, numCtx, threads in
 		case agent.EvUsage:
 			r.tokens = e.TotalPrompt + e.TotalResponse
 		case agent.EvQuestion:
-			e.Reply <- "" // nobody to ask; the agent must decide
+			ans := "" // nobody to ask: the recommendation, or let the agent decide
+			for _, o := range e.Options {
+				if o.Recommended {
+					ans = "I choose: " + o.Label
+				}
+			}
+			e.Reply <- ans
 		case agent.EvApproval:
 			e.Reply <- agent.Allow
 		case agent.EvDone:

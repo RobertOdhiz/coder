@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -134,29 +135,41 @@ type Runner struct {
 	Policy Policy
 	Dir    string // where logs and progress files go (.coder/jobs)
 
-	mu   sync.Mutex
-	next int
-	jobs []*Job
+	mu     sync.Mutex
+	next   int
+	jobs   []*Job
+	prefix string // per-session file name prefix, so sessions don't overwrite each other
 }
 
-// Start launches command. It returns at once; use Done to wait.
+// Start launches command under the runner's policy. It returns at once;
+// use Done to wait.
 func (r *Runner) Start(command string, timeout time.Duration) (*Job, error) {
+	return r.StartWith(r.Policy, command, timeout)
+}
+
+// StartWith launches command under policy p.
+func (r *Runner) StartWith(p Policy, command string, timeout time.Duration) (*Job, error) {
 	if err := os.MkdirAll(r.Dir, 0o755); err != nil {
 		return nil, err
 	}
+	r.prune()
 	r.mu.Lock()
 	r.next++
 	id := r.next
+	if r.prefix == "" {
+		r.prefix = time.Now().Format("20060102-150405")
+	}
+	prefix := r.prefix
 	r.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	cmd, kind := Command(ctx, r.Policy, command)
-	cmd.Dir = r.Policy.Root
+	cmd, kind := Command(ctx, p, command)
+	cmd.Dir = p.Root
 	setProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	j := &Job{ID: id, Command: command, Started: time.Now(), Kind: kind,
-		LogPath:  filepath.Join(r.Dir, fmt.Sprintf("%d.log", id)),
-		InfoPath: filepath.Join(r.Dir, fmt.Sprintf("%d.txt", id)),
+		LogPath:  filepath.Join(r.Dir, fmt.Sprintf("%s-job%d.log", prefix, id)),
+		InfoPath: filepath.Join(r.Dir, fmt.Sprintf("%s-job%d.txt", prefix, id)),
 		done:     make(chan struct{}), cancel: cancel}
 	logf, err := os.Create(j.LogPath)
 	if err != nil {
@@ -209,6 +222,32 @@ func (r *Runner) Start(command string, timeout time.Duration) (*Job, error) {
 		close(j.done)
 	}()
 	return j, nil
+}
+
+// keepLogs is how many job logs and progress files are kept.
+const keepLogs = 50
+
+// prune deletes the oldest job files beyond keepLogs (by modification
+// time), so .coder/jobs does not grow forever.
+func (r *Runner) prune() {
+	ents, err := os.ReadDir(r.Dir)
+	if err != nil || len(ents) <= 2*keepLogs {
+		return
+	}
+	type f struct {
+		name string
+		mod  time.Time
+	}
+	var fs []f
+	for _, e := range ents {
+		if info, err := e.Info(); err == nil && !e.IsDir() {
+			fs = append(fs, f{e.Name(), info.ModTime()})
+		}
+	}
+	sort.Slice(fs, func(i, j int) bool { return fs[i].mod.After(fs[j].mod) })
+	for _, x := range fs[min(len(fs), 2*keepLogs):] {
+		os.Remove(filepath.Join(r.Dir, x.name))
+	}
 }
 
 // Jobs lists all jobs started this session, oldest first.

@@ -34,6 +34,34 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 		first += "\n\nINSTRUCTION: the user asked you NOT to change any files. Only read and search, then answer in finish."
 	}
 	mentioned := a.mentions(task)
+	switch a.mode {
+	case modeGeneral:
+		a.noExplore = true
+		return first + "\n\nThis is a general question; it does not need this project's code. Answer it directly and concisely with finish now. No tools are needed.", nil
+	case modeQuestion:
+		// A question about the code: give what is cheap and relevant, and
+		// let the coder look up the rest itself. No explorer pass and no
+		// test run.
+		a.noExplore = true
+		if small := a.smallProject(); small != nil {
+			a.lastExplored = small
+			if files := a.attachFiles(small); files != "" {
+				first += "\n\nPROJECT FILES (the whole project; numbered, between <<<FILE and >>>END):" + files
+			}
+		} else {
+			a.lastExplored = mentioned
+			if files := a.attachFiles(mentioned); files != "" {
+				first += "\n\nFILES THE USER POINTED TO (numbered; between <<<FILE and >>>END):" + files
+			}
+			if a.idx != nil {
+				if syms := a.idx.Relevant(task, 10); len(syms) > 0 {
+					first += "\n\nDEFINITIONS NAMED IN THE QUESTION (from the symbol index):\n" + index.Format(syms)
+				}
+			}
+		}
+		first += "\n\nThis is a question about the project. Answer it with as few tool calls as possible: if the code above already answers it, finish right away. Otherwise use find_symbol/read_file for only what you still need. Do not change files."
+		return first, nil
+	}
 	if small := a.smallProject(); small != nil {
 		// Everything fits: an explorer pass would only cost time and add
 		// a second-hand summary the coder might trust over the code.
@@ -41,6 +69,12 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 		a.noExplore = true
 		if files := a.attachFiles(small); files != "" {
 			first += "\n\nPROJECT FILES (the whole project; numbered, between <<<FILE and >>>END; no changes have been made yet):" + files
+		}
+	} else if reRunTask.MatchString(task) {
+		// "run X": nothing to research first.
+		a.noExplore = true
+		if files := a.attachFiles(mentioned); files != "" {
+			first += "\n\nFILES THE USER POINTED TO (numbered; between <<<FILE and >>>END):" + files
 		}
 	} else if len(a.WS.Files(1)) > 0 {
 		// Files the user pointed at with @path are the best hint there is.
@@ -108,6 +142,8 @@ func (a *Agent) refreshIndex(events chan<- Event) {
 	}
 	a.idx.Update(files)
 }
+
+var reRunTask = regexp.MustCompile(`(?i)^\s*(please\s+)?(run|execute|start)\b`)
 
 var reMention = regexp.MustCompile(`(?:^|\s)@([^\s@,;:'"()]+)`)
 

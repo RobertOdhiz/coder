@@ -17,6 +17,7 @@ var commands = []struct{ name, desc string }{
 	{"/changes", "show or hide the side panel"},
 	{"/model", "switch model"},
 	{"/verbose", "show or hide details"},
+	{"/jobs", "background jobs and their progress files"},
 	{"/memory", "show project notes"},
 	{"/config", "where the config file is"},
 	{"/clear", "clear the screen"},

@@ -66,6 +66,8 @@ type Agent struct {
 	noExplore                  bool            // the whole project is in the coder's first message
 	readOnly                   bool            // the user said not to change files
 	checks                     []string        // verification that actually ran this task, for the report
+	jobs                       jobState        // background commands
+	mode                       taskMode        // what kind of request the current task is
 	schemas                    map[string]json.RawMessage
 	planRefused                map[string]bool // plan ticks refused once for lack of evidence
 	idx                        *index.Index    // symbol index, loaded on the first task
@@ -113,6 +115,7 @@ func (a *Agent) run(ctx context.Context, task string, resume []journal.Entry, ev
 	a.syntaxBad, a.preflightFailed = map[string]string{}, false
 	a.planChanges, a.planRuns, a.noExplore = a.changeCount, a.runCount, false
 	a.readOnly = readOnlyTask(task)
+	a.mode = a.classify(task)
 	a.checks = nil
 	a.planRefused = map[string]bool{}
 	a.taskCreated, a.hygieneDone = map[string]bool{}, false
@@ -153,6 +156,8 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 	noChangeRejects := 0
 	citedRejected := false
 	nextAsked := false
+	jobsReminded := false
+	verifiedAt := -1 // changeCount when tests and review last passed
 	planRejected := false
 	reviews := 0
 	gateRejects := 0
@@ -193,7 +198,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				msg = act.Thought
 			}
 			// Small models sometimes "finish" claiming work they never did.
-			if r.name == coderRole.name && noChangeRejects < 2 && a.changeCount == changesAtStart && !a.readOnly && (claimsChange(msg) || needsChange(a.task)) {
+			if r.name == coderRole.name && noChangeRejects < 2 && a.changeCount == changesAtStart && a.mode == modeChange && !a.readOnly && (claimsChange(msg) || reNeedsChange.MatchString(a.task)) {
 				noChangeRejects++
 				why := "the task asks for a code change"
 				if claimsChange(msg) {
@@ -213,7 +218,9 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 			}
 			// Deterministic checks first: they are cheap and never wrong
 			// about a syntax error or a failing test.
-			if r.name == coderRole.name && (a.changeCount > changesAtStart || a.preflightFailed) && gateRejects < maxGateRejects {
+			// Nothing changed since everything last passed: don't re-run.
+			verified := verifiedAt == a.changeCount
+			if r.name == coderRole.name && !verified && (a.changeCount > changesAtStart || a.preflightFailed) && gateRejects < maxGateRejects {
 				if bad := a.syntaxGate(); bad != "" {
 					gateRejects++
 					events <- EvStep{Role: "tester", Action: Action{Tool: ToolFinish}, Summary: "syntax error: " + oneLine(bad, 70)}
@@ -250,7 +257,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 			}
 			// The reviewer checks real evidence (diffs, current files, last
 			// command output), not the coder's own claims.
-			if r.name == coderRole.name && a.changeCount > changesAtStart && reviews < maxReviews && !a.Config.NoReview {
+			if r.name == coderRole.name && !verified && a.changeCount > changesAtStart && reviews < maxReviews && !a.Config.NoReview {
 				reviews++
 				rv, rerr := a.review(ctx, msg, events)
 				if ctx.Err() != nil {
@@ -258,6 +265,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				}
 				if rerr == nil && rv.Complete {
 					a.checks = append(a.checks, "reviewer approved")
+					verifiedAt = a.changeCount
 				}
 				if rerr == nil && !rv.Complete {
 					planRejected = false
@@ -267,13 +275,25 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				}
 			}
 			// Answers to questions must come from the code, with evidence.
-			if r.name == coderRole.name && !citedRejected && a.changeCount == changesAtStart && isQuestion(a.task) && !cites(msg) && len(a.WS.Files(1)) > 0 {
+			if r.name == coderRole.name && !citedRejected && a.changeCount == changesAtStart && a.mode == modeQuestion && !cites(msg) {
 				citedRejected = true
 				hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "Your answer has no evidence. Answer the question specifically from the code: " +
 					"explain how it works, quote the key line in backticks and cite where it is, for example: `return a + b` (calc.py:2). Read the file first if needed, then finish again with the full report."}, ""))
 				continue
 			}
-			if r.name == coderRole.name && emptyField(act.Next) && !nextAsked {
+			if r.name == coderRole.name && !jobsReminded {
+				if running := a.runningJobs(); len(running) > 0 {
+					jobsReminded = true
+					var names []string
+					for _, b := range running {
+						names = append(names, fmt.Sprintf("job %d (%s, %s)", b.job.ID, b.job.Command, b.job.Status()))
+					}
+					hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "Still running in the background: " + strings.Join(names, "; ") +
+						". If your answer depends on it, call check_job to wait for it. Otherwise finish, and say in not_done that it is still running."}, ""))
+					continue
+				}
+			}
+			if r.name == coderRole.name && a.mode == modeChange && emptyField(act.Next) && !nextAsked {
 				nextAsked = true
 				hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "Your report's \"next\" field is empty. Finish again with the same report, " +
 					"but give at least one concrete next step or suggestion for the user in \"next\" (e.g. a follow-up test, an edge case to handle, a refactor worth doing)."}, ""))

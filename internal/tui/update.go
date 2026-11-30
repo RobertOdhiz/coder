@@ -23,6 +23,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.mem = mem
 			}
 		}
+		m.watchJobs()
 		return m, tick()
 	case spinner_tick:
 		if m.running {
@@ -121,6 +122,11 @@ func (m *Model) handleKey(k tea.KeyMsg) tea.Cmd {
 	if m.showHelp {
 		m.showHelp = false
 		return nil
+	}
+
+	if m.question != nil && key != "ctrl+c" {
+		cmd, _ := m.questionKey(k)
+		return cmd
 	}
 
 	if m.approval != nil {
@@ -262,6 +268,12 @@ func (m *Model) handleKey(k tea.KeyMsg) tea.Cmd {
 	case "ctrl+t":
 		m.showThinking = !m.showThinking
 		m.refreshChat()
+		return nil
+	case "ctrl+g":
+		if m.running && m.st == stRunning && m.ag != nil {
+			m.ag.Detach()
+			m.status = "moving to the background"
+		}
 		return nil
 	case "ctrl+z":
 		m.undoLast()
@@ -507,7 +519,7 @@ func (m *Model) layout() {
 
 func (m *Model) sideWidth() int {
 	// The panel appears once there is something to show.
-	if !m.showSide || m.width < 90 || (len(m.plan) == 0 && len(m.fileChanges) == 0) {
+	if !m.showSide || m.width < 90 || (len(m.plan) == 0 && len(m.fileChanges) == 0 && len(m.jobs) == 0) {
 		return 0
 	}
 	return min(42, m.width/3)

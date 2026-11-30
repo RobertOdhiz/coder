@@ -9,32 +9,34 @@ import (
 
 // Tool names the model may choose.
 const (
-	ToolList    = "list_dir"
-	ToolRead    = "read_file"
-	ToolSearch  = "search"
-	ToolWrite   = "write_file"
-	ToolEdit    = "edit_file"
-	ToolDelete  = "delete_file"
-	ToolRun     = "run_command"
-	ToolExplore = "explore"
-	ToolPlan    = "update_plan"
-	ToolAsk     = "ask_user"
-	ToolFinish  = "finish"
-	ToolFind    = "find_symbol"
+	ToolList     = "list_dir"
+	ToolRead     = "read_file"
+	ToolSearch   = "search"
+	ToolWrite    = "write_file"
+	ToolEdit     = "edit_file"
+	ToolDelete   = "delete_file"
+	ToolRun      = "run_command"
+	ToolExplore  = "explore"
+	ToolPlan     = "update_plan"
+	ToolAsk      = "ask_user"
+	ToolFinish   = "finish"
+	ToolFind     = "find_symbol"
+	ToolCheckJob = "check_job"
 )
 
 var toolDocs = map[string]string{
-	ToolList:    `list_dir [path]: list files under a directory ("." for project root).`,
-	ToolRead:    `read_file [path]: read a file.`,
-	ToolSearch:  `search [pattern]: regex search across project files; returns file:line matches.`,
-	ToolFind:    `find_symbol [pattern]: look up where a function, method, class or type is defined, by name or part of a name (e.g. "parse_age" or "Reverse"); returns file:line and the definition line. Faster and more exact than search.`,
-	ToolWrite:   `write_file [path, content]: create a new file or fully replace a small file. content is the COMPLETE file.`,
-	ToolEdit:    `edit_file [path, lines, replace]: replace the given lines of the numbered file view with replace. lines is "N" or "N-M" (e.g. "2" or "4-7"); "insert N" inserts before line N without removing anything; "append" adds to the end of the file. replace is plain code without line numbers. Example: {"thought":"fix sum","tool":"edit_file","path":"app.py","lines":"2","replace":"    return a + b"}. Prefer this over write_file for existing files.`,
-	ToolDelete:  `delete_file [path]: delete a file.`,
-	ToolRun:     `run_command [command]: run a shell command in the project root (build, test, lint). Non-interactive only.`,
-	ToolPlan:    `update_plan [content]: set your checklist, one step per line as "- [ ] step" or "- [x] step" when done. Send the whole list each time.`,
-	ToolAsk:     `ask_user [message]: ask the user one clear question and wait for the answer.`,
-	ToolExplore: `explore [message]: ask the explorer agent a question about the codebase (e.g. "where is auth handled?"). It searches and reads files for you and returns a short report. Cheaper than reading many files yourself.`,
+	ToolList:     `list_dir [path]: list files under a directory ("." for project root).`,
+	ToolRead:     `read_file [path]: read a file.`,
+	ToolSearch:   `search [pattern]: regex search across project files; returns file:line matches.`,
+	ToolFind:     `find_symbol [pattern]: look up where a function, method, class or type is defined, by name or part of a name (e.g. "parse_age" or "Reverse"); returns file:line and the definition line. Faster and more exact than search.`,
+	ToolWrite:    `write_file [path, content]: create a new file or fully replace a small file. content is the COMPLETE file.`,
+	ToolEdit:     `edit_file [path, lines, replace]: replace the given lines of the numbered file view with replace. lines is "N" or "N-M" (e.g. "2" or "4-7"); "insert N" inserts before line N without removing anything; "append" adds to the end of the file. replace is plain code without line numbers. Example: {"thought":"fix sum","tool":"edit_file","path":"app.py","lines":"2","replace":"    return a + b"}. Prefer this over write_file for existing files.`,
+	ToolDelete:   `delete_file [path]: delete a file.`,
+	ToolRun:      `run_command [command]: run a shell command in the project root (build, test, lint). Non-interactive only. Commands run in a sandbox: no network, and they cannot change project code (use edit_file/write_file for that). A command still running after 30s continues in the background.`,
+	ToolCheckJob: `check_job [message]: get the result of a background job (message = its number, e.g. "1"). Waits up to a minute; do other independent work first instead of calling it repeatedly.`,
+	ToolPlan:     `update_plan [content]: set your checklist, one step per line as "- [ ] step" or "- [x] step" when done. Send the whole list each time.`,
+	ToolAsk:      `ask_user [message, options, multi]: ask the user to decide something you cannot settle from the code: a choice between real alternatives with different outcomes. message = the question. options = one choice per line as "choice — why", your recommended choice FIRST (or "none" for an open question). multi = "yes" if several choices can be combined, else "no". The user can also type their own answer. Never ask about things you can find in the code.`,
+	ToolExplore:  `explore [message]: ask the explorer agent a question about the codebase (e.g. "where is auth handled?"). It searches and reads files for you and returns a short report. Cheaper than reading many files yourself.`,
 }
 
 // Action is the single JSON object the model returns each step. A flat
@@ -50,6 +52,8 @@ type Action struct {
 	Command string `json:"command,omitempty"`
 	Message string `json:"message,omitempty"`
 	Lines   string `json:"lines,omitempty"`
+	Options string `json:"options,omitempty"` // ask_user: one choice per line, "choice — why"
+	Multi   string `json:"multi,omitempty"`   // ask_user: "yes" if several may be chosen
 
 	// The coder's final report, beyond Message (what was done or the answer).
 	NotDone string `json:"not_done,omitempty"`
@@ -62,18 +66,19 @@ type Action struct {
 // toolFields lists the fields each tool requires, in the order the model
 // should write them.
 var toolFields = map[string][]string{
-	ToolList:    {"path"},
-	ToolRead:    {"path"},
-	ToolSearch:  {"pattern"},
-	ToolFind:    {"pattern"},
-	ToolWrite:   {"path", "content"},
-	ToolEdit:    {"path", "lines", "replace"},
-	ToolDelete:  {"path"},
-	ToolRun:     {"command"},
-	ToolPlan:    {"content"},
-	ToolAsk:     {"message"},
-	ToolExplore: {"message"},
-	ToolFinish:  {"message"},
+	ToolList:     {"path"},
+	ToolRead:     {"path"},
+	ToolSearch:   {"pattern"},
+	ToolFind:     {"pattern"},
+	ToolWrite:    {"path", "content"},
+	ToolEdit:     {"path", "lines", "replace"},
+	ToolDelete:   {"path"},
+	ToolRun:      {"command"},
+	ToolPlan:     {"content"},
+	ToolAsk:      {"message", "options", "multi"},
+	ToolExplore:  {"message"},
+	ToolFinish:   {"message"},
+	ToolCheckJob: {"message"},
 }
 
 // schemaFor constrains model output via Ollama's `format` field: one
@@ -151,7 +156,7 @@ var coderRole = newRole(role{
 - Docs: comment non-obvious logic and public APIs; keep existing README/docs accurate when behaviour changes. Do NOT create new .md files unless asked (a README for a brand-new project is fine).
 - Never install packages or tools (pip, npm, brew, apt...) or edit dependency files (package.json, go.mod, requirements.txt, Cargo.toml) unless the task needs it; use what is already available.
 - Only write tests when the task asks for them or the project already has tests. Otherwise check your change with a quick command.
-- Use ask_user when genuinely unsure: ambiguous requirements with different outcomes, destructive actions, new dependencies or services, security-sensitive choices. Do not ask what you can find in the code.
+- Use ask_user rarely: only for a decision that changes the outcome and that neither the task nor the code settles (e.g. which storage to use, whether to delete user data, adding a new dependency or service, a security-sensitive choice). Give options with your recommendation first. Never ask about something you can find in the code or reasonably decide yourself; decide, and mention the assumption in "unsure".
 - Follow the user's instructions exactly. If they say not to change files, only read, search and answer. If they ask for a change, make it.
 - When the request is a question, investigate with find_symbol/search/read_file, then answer it in finish.message from what you found: explain how it works, quote the key line(s) and say where they are, e.g. "return a + b" (calc.py:2). Do not change files to answer a question.
 - Your finish report must be honest: never claim something was done or tested unless a result above shows it.`,
@@ -162,7 +167,7 @@ var coderRole = newRole(role{
   next = what should happen next, and at least one concrete suggestion (never "none").
   Write "none" for not_done or unsure when there is nothing to say.`,
 	report:  []string{"message", "not_done", "unsure", "next"},
-	tools:   []string{ToolPlan, ToolExplore, ToolFind, ToolList, ToolRead, ToolSearch, ToolWrite, ToolEdit, ToolDelete, ToolRun, ToolAsk, ToolFinish},
+	tools:   []string{ToolPlan, ToolExplore, ToolFind, ToolList, ToolRead, ToolSearch, ToolWrite, ToolEdit, ToolDelete, ToolRun, ToolCheckJob, ToolAsk, ToolFinish},
 	journal: true,
 })
 

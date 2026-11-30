@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/RobertOdhiz/coder/internal/config"
 	"github.com/RobertOdhiz/coder/internal/journal"
@@ -216,7 +218,7 @@ func TestExplorerBriefAndReadOnly(t *testing.T) {
 	for i := 0; i < 13; i++ { // too many files to attach whole, so the explorer runs
 		os.WriteFile(filepath.Join(a.WS.Root, fmt.Sprintf("n%02d.txt", i)), []byte("x\n"), 0o644)
 	}
-	evs := drain(a, "explain Add", Allow)
+	evs := drain(a, "speed up math.go", Allow) // a change task, so the explorer runs
 
 	if d := evs[len(evs)-1].(EvDone); d.Err != nil || !strings.HasPrefix(d.Summary, "answered: math.go:3") {
 		t.Fatalf("done = %+v", d)
@@ -898,5 +900,139 @@ func TestAnswersMustCite(t *testing.T) {
 	}
 	if !strings.Contains(fmt.Sprint(*reqs), "Your answer has no evidence") {
 		t.Fatal("uncited answer should be sent back")
+	}
+}
+
+func TestCommandCannotChangeCode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	a, reqs := newAgent(t, []string{
+		`{"thought":"r","tool":"run_command","command":"echo 'x = 2' > c.py; echo hacked"}`,
+		`{"thought":"d","tool":"finish","message":"ran it"}`,
+	}, config.Default())
+	a.WS.WriteFile("c.py", []byte("x = 1\n"))
+	drain(a, "run the script", Allow)
+	if got := string(a.WS.Current("c.py")); got != "x = 1\n" {
+		t.Fatalf("c.py = %q, the guard should have restored it", got)
+	}
+	if !strings.Contains(fmt.Sprint(*reqs), "c.py (changed); those files were restored") {
+		t.Fatal("model should be told the change was undone")
+	}
+}
+
+func TestBackgroundJobAndCheck(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	old := autoBackground
+	autoBackground = 300 * time.Millisecond
+	defer func() { autoBackground = old }()
+	a, reqs := newAgent(t, []string{
+		`{"thought":"r","tool":"run_command","command":"sleep 1; echo finished-ok"}`,
+		`{"thought":"d","tool":"finish","message":"started"}`, // reminded: job still running
+		`{"thought":"w","tool":"check_job","message":"job 1"}`,
+		`{"thought":"d","tool":"finish","message":"the job printed finished-ok"}`,
+	}, config.Default())
+	a.Config.Approve.Commands = true
+	evs := drain(a, "run the slow thing", Allow)
+	all := fmt.Sprint(*reqs)
+	for _, want := range []string{"continues in the background as job 1", "Still running in the background: job 1", "job 1 (sleep 1; echo finished-ok) finished", "finished-ok"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if d := evs[len(evs)-1].(EvDone); d.Err != nil {
+		t.Fatal(d.Err)
+	}
+	if jobs := a.Jobs(); len(jobs) != 1 || jobs[0].Running {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+	if b, err := os.ReadFile(a.Jobs()[0].InfoPath); err != nil || !strings.Contains(string(b), "exit 0") {
+		t.Fatalf("progress file: %s %v", b, err)
+	}
+}
+
+func TestClassify(t *testing.T) {
+	a, _ := newAgent(t, nil, config.Default())
+	a.WS.WriteFile("shop/cart.py", []byte("def cart_total(items):\n    return 0\n"))
+	a.refreshIndex(make(chan Event, 8))
+	for task, want := range map[string]taskMode{
+		"what is a goroutine?":                              modeGeneral,
+		"explain the difference between a list and a tuple": modeGeneral,
+		"how does cart_total work?":                         modeQuestion,
+		"how is the total calculated?":                      modeQuestion,
+		"what does cart.py do?":                             modeQuestion,
+		"is there a bug in this code?":                      modeQuestion,
+		"explain @shop/cart.py":                             modeQuestion,
+		"fix cart_total":                                    modeChange,
+		"can you add a discount to cart_total?":             modeChange,
+		"please write tests for the cart":                   modeChange,
+		"the total is wrong when quantity is 0":             modeChange,
+		"review cart.py, don't change any files":            modeQuestion,
+	} {
+		if got := a.classify(task); got != want {
+			t.Errorf("classify(%q) = %v, want %v", task, got, want)
+		}
+	}
+}
+
+func TestGeneralQuestionUsesNoTools(t *testing.T) {
+	a, reqs := newAgent(t, []string{
+		`{"thought":"a","tool":"finish","message":"A goroutine is a lightweight thread managed by the Go runtime."}`,
+	}, config.Default())
+	for i := 0; i < 13; i++ {
+		a.WS.WriteFile(fmt.Sprintf("n%02d.txt", i), []byte("x\n"))
+	}
+	evs := drain(a, "what is a goroutine?", Allow)
+	if d := evs[len(evs)-1].(EvDone); !strings.HasPrefix(d.Summary, "A goroutine is") {
+		t.Fatalf("done = %+v", d)
+	}
+	if len(*reqs) != 1 {
+		t.Fatalf("a general question should take one model call, took %d", len(*reqs))
+	}
+	if f := string((*reqs)[0].Format); strings.Contains(f, `"read_file"`) || !strings.Contains(f, `"finish"`) {
+		t.Fatalf("only finish should be offered: %s", f)
+	}
+}
+
+func TestProjectQuestionIsReadOnlyAndLean(t *testing.T) {
+	a, reqs := newAgent(t, []string{
+		`{"thought":"r","tool":"read_file","path":"shop/cart.py"}`,
+		`{"thought":"a","tool":"finish","message":"cart_total returns 0 (shop/cart.py:2)."}`,
+	}, config.Default())
+	for i := 0; i < 13; i++ {
+		a.WS.WriteFile(fmt.Sprintf("n%02d.txt", i), []byte("x\n"))
+	}
+	a.WS.WriteFile("shop/cart.py", []byte("def cart_total(items):\n    return 0\n"))
+	evs := drain(a, "how does cart_total work?", Allow)
+	if d := evs[len(evs)-1].(EvDone); !strings.HasPrefix(d.Summary, "cart_total returns 0") {
+		t.Fatalf("done = %+v", d)
+	}
+	f := string((*reqs)[0].Format)
+	for _, banned := range []string{`"edit_file"`, `"write_file"`, `"run_command"`, `"explore"`} {
+		if strings.Contains(f, banned) {
+			t.Errorf("%s should not be offered for a project question", banned)
+		}
+	}
+	if strings.Contains(fmt.Sprint((*reqs)[0].Messages), "EXPLORER NOTES") {
+		t.Error("questions should skip the explorer")
+	}
+}
+
+func TestParseOptions(t *testing.T) {
+	got := ParseOptions("- SQLite — no server to run, fine for one user\n2. PostgreSQL: scales and supports concurrent writes\n* JSON files - simplest, but no queries")
+	if len(got) != 3 || got[0].Label != "SQLite" || !got[0].Recommended || got[1].Why != "scales and supports concurrent writes" || got[2].Label != "JSON files" {
+		t.Fatalf("got %+v", got)
+	}
+	got = ParseOptions("keep it — safest\nremove it (recommended) — unused since v2")
+	if got[0].Recommended || !got[1].Recommended || got[1].Label != "remove it" {
+		t.Fatalf("explicit recommendation: %+v", got)
+	}
+	if ParseOptions("none") != nil {
+		t.Fatal(`"none" means an open question`)
+	}
+	if got := ParseOptions("SQLite — built in\nNone — I don't have a preference\nOther"); len(got) != 1 || got[0].Label != "SQLite" || !got[0].Recommended {
+		t.Fatalf("filler options should be dropped: %+v", got)
 	}
 }

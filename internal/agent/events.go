@@ -54,8 +54,17 @@ type EvPlan struct{ Items []PlanItem }
 // EvQuestion asks the user something. The UI must send exactly one answer
 // on Reply ("" means the user declined).
 type EvQuestion struct {
-	Text  string
-	Reply chan<- string
+	Text    string
+	Options []Option // choices to pick from; empty means a free-text answer
+	Multi   bool     // several options may be chosen
+	Reply   chan<- string
+}
+
+// Option is one answer the agent suggests for a question.
+type Option struct {
+	Label       string
+	Why         string // the agent's reason for this choice
+	Recommended bool
 }
 
 // EvUsage reports token usage after each model call.
