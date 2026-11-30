@@ -37,7 +37,10 @@ try {
         Copy-Item "$w\rel\good" "$w\rel\$v" -Recurse
     }
     [IO.File]::AppendAllText("$w\rel\tampered-archive\$archive", 'x')
-    [IO.File]::WriteAllText("$w\rel\tampered-checksums\checksums.txt", ('0' + $hash.Substring(1)) + "  $archive`n")
+    # Flip the first hex digit (to a different one, whatever it was).
+    $flipped = $(if ($hash[0] -eq '0') { '1' } else { '0' }) + $hash.Substring(1)
+    if ($flipped -eq $hash) { throw 'test setup: checksums were not changed' }
+    [IO.File]::WriteAllText("$w\rel\tampered-checksums\checksums.txt", "$flipped  $archive`n")
     openssl dgst -sha256 -sign other.pem -out rel\forged-signature\checksums.txt.sig rel\forged-signature\checksums.txt
     Remove-Item "$w\rel\no-signature\checksums.txt.sig"
 

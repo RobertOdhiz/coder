@@ -44,7 +44,9 @@ tar -czf "rel/good/$archive" -C pkg coder
 
 for v in tampered-archive tampered-checksums forged-signature no-signature; do cp -R rel/good "rel/$v"; done
 printf 'x' >> "rel/tampered-archive/$archive"
-sed 's/^./0/' rel/good/checksums.txt > rel/tampered-checksums/checksums.txt
+# Flip the first hex digit (to a different one, whatever it was).
+awk 'NR == 1 { c = substr($0, 1, 1); $0 = (c == "0" ? "1" : "0") substr($0, 2) } { print }' rel/good/checksums.txt > rel/tampered-checksums/checksums.txt
+cmp -s rel/good/checksums.txt rel/tampered-checksums/checksums.txt && { echo "test setup: checksums were not changed" >&2; exit 1; }
 openssl dgst -sha256 -sign other.pem -out rel/forged-signature/checksums.txt.sig rel/forged-signature/checksums.txt
 rm rel/no-signature/checksums.txt.sig
 
