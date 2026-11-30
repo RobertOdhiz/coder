@@ -32,8 +32,8 @@ var (
 type bgJob struct {
 	job      *sandbox.Job
 	snap     *sandbox.Snapshot
-	restored []string // protected files the guard put back
-	settled  bool     // guard applied after the job ended
+	restored []string  // protected files the guard put back (read under jobState.mu)
+	settled  sync.Once // the guard runs exactly once after the job ends
 }
 
 // JobInfo describes a background job for the interface.
@@ -183,27 +183,28 @@ func (a *Agent) background(job *sandbox.Job, snap *sandbox.Snapshot, events chan
 }
 
 // settle applies a finished job's source guard once, leaving alone files
-// the agent itself changed while the job ran.
-func (a *Agent) settle(b *bgJob) {
+// the agent itself changed while the job ran. Concurrent callers (the
+// job's watcher and check_job) all wait until it has been applied.
+func (a *Agent) settle(b *bgJob) []string {
 	s := a.js()
-	s.mu.Lock()
-	if b.settled {
+	b.settled.Do(func() {
+		s.mu.Lock()
+		writes := make(map[string]time.Time, len(s.agentWrites))
+		for k, v := range s.agentWrites {
+			writes[k] = v
+		}
 		s.mu.Unlock()
-		return
-	}
-	b.settled = true
-	writes := make(map[string]time.Time, len(s.agentWrites))
-	for k, v := range s.agentWrites {
-		writes[k] = v
-	}
-	s.mu.Unlock()
-	restored := b.snap.RestoreExcept(func(rel string) bool {
-		t, ok := writes[rel]
-		return ok && t.After(b.job.Started)
+		restored := b.snap.RestoreExcept(func(rel string) bool {
+			t, ok := writes[rel]
+			return ok && t.After(b.job.Started)
+		})
+		s.mu.Lock()
+		b.restored = restored
+		s.mu.Unlock()
 	})
 	s.mu.Lock()
-	b.restored = restored
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	return append([]string(nil), b.restored...)
 }
 
 func (a *Agent) bgJob(id int) *bgJob {
@@ -289,13 +290,13 @@ func (a *Agent) checkJob(ctx context.Context, which string) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	a.settle(b)
+	restored := a.settle(b)
 	code, err := b.job.Result()
 	if err != nil {
 		return "", fmt.Errorf("job %d: %v", b.job.ID, err)
 	}
 	a.runCount++
-	r := runResult{out: b.job.Output(12 * 1024), code: code, restored: b.restored}
+	r := runResult{out: b.job.Output(12 * 1024), code: code, restored: restored}
 	a.lastRun = fmt.Sprintf("$ %s\nexit code %d\n%s", b.job.Command, code, truncate(r.out, 1500))
 	return fmt.Sprintf("job %d (%s) finished.\n", b.job.ID, b.job.Command) + describeRun(r, true), nil
 }
