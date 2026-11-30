@@ -275,4 +275,4 @@ Releases are built by GoReleaser when a `v*` tag is pushed.
 
 ## License
 
-[Apache License 2.0](LICENSE)
+Copyright 2026 Robert Odhiambo. Licensed under the [Apache License, Version 2.0](LICENSE); see also [NOTICE](NOTICE).
