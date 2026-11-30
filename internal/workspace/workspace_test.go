@@ -21,7 +21,11 @@ func newWS(t *testing.T) *Workspace {
 
 func TestResolveSandbox(t *testing.T) {
 	w := newWS(t)
-	for _, bad := range []string{"../x", "a/../../x", "/etc/passwd"} {
+	abs := "/etc/passwd"
+	if runtime.GOOS == "windows" {
+		abs = `C:\Windows\win.ini` // "/etc/passwd" has no drive, so it is relative there
+	}
+	for _, bad := range []string{"../x", "a/../../x", abs} {
 		if _, _, err := w.Resolve(bad); err != ErrOutside {
 			t.Errorf("Resolve(%q) err=%v, want ErrOutside", bad, err)
 		}
