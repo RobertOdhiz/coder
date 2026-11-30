@@ -230,7 +230,7 @@ The installers also only use HTTPS (TLS 1.2 or newer, including redirects), reje
 Release key fingerprint (SHA-256 of the DER public key):
 
 ```
-59ab20fb6a42b718d246053aadb97ca5ca6a5a1844151e6b2ef1e616472b1018
+33d38ca434a28066c50e20a8f5f2bf6c7d0846ec5ecda33eb721045e867a2e07
 ```
 
 ### Verifying a release by hand

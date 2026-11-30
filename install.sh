@@ -21,8 +21,8 @@ set -eu
 
 # BEGIN CODER PUBLIC KEY (do not edit by hand; see scripts/rotate-signing-key.sh)
 CODER_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAt7nyqtf/wZrbQAQaSYcC3tDACro
-Dz9OfArgugdD3onul8ZTTDFdq6TOHpO1C3dYJpIweT8juMcJASsNAYsaQA==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+Ue2X1fdXse4/Bp+tmgn0mXGH5iA
+cUKZOVC1RyG22NNvjXFDQGiebX0WRW0Ixp5KFfQgPQ1L9vV8MQizqbhgPA==
 -----END PUBLIC KEY-----
 '
 # END CODER PUBLIC KEY

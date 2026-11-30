@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 # BEGIN CODER PUBLIC KEY (P-256 X||Y; do not edit by hand, see scripts/rotate-signing-key.sh)
-$CoderPublicKeyXY = '02dee7caab5fff066b6d001069261c0b7b43002ae80f3f4e7c0ae0ba0743de89ee97c6534c315daba4ce1e93b50b7758269230793f23b8c709012b0d018b1a40'
+$CoderPublicKeyXY = 'f947b65f57dd5ec7b8fc1a7eb66827d265c61f98807142993950b54721b6d8d36f8d714340689e6d7d16456d08c69e4a15f4203d0d4bf6f57c3108b3a9b8603c'
 # END CODER PUBLIC KEY
 
 # TLS 1.2+ only (Windows PowerShell 5.1 may default to older protocols).
