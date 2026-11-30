@@ -119,8 +119,10 @@ func ArchiveName() string {
 	return fmt.Sprintf("coder_%s_%s%s", runtime.GOOS, runtime.GOARCH, ext)
 }
 
-func binaryName() string {
-	if runtime.GOOS == "windows" {
+// binaryName is the executable inside an archive: Windows releases are
+// zips holding coder.exe, the others tarballs holding coder.
+func binaryName(archive string) string {
+	if strings.HasSuffix(archive, ".zip") {
 		return "coder.exe"
 	}
 	return "coder"
@@ -129,7 +131,7 @@ func binaryName() string {
 // Extract returns the coder binary from a release archive. Only that one
 // top-level entry is read; nothing else in the archive is touched.
 func Extract(name string, archive []byte) ([]byte, error) {
-	want := binaryName()
+	want := binaryName(name)
 	if strings.HasSuffix(name, ".zip") {
 		zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 		if err != nil {

@@ -2,6 +2,7 @@ package update
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/ecdsa"
@@ -100,5 +101,19 @@ func TestReplaceIsAtomic(t *testing.T) {
 func TestRunRefusesDevBuilds(t *testing.T) {
 	if err := Run(t.Context(), "dev", func(string) {}); err == nil {
 		t.Fatal("a dev build must not self-update")
+	}
+}
+
+func TestExtractFromZip(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range map[string]string{"README.md": "r", "coder.exe": "win-binary"} {
+		f, _ := zw.Create(name)
+		f.Write([]byte(body))
+	}
+	zw.Close()
+	b, err := Extract("coder_windows_amd64.zip", buf.Bytes())
+	if err != nil || string(b) != "win-binary" {
+		t.Fatalf("extract = %q %v", b, err)
 	}
 }

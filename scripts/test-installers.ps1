@@ -91,6 +91,9 @@ s.serve_forever()
 
     if ($failures -gt 0) { throw "$failures installer check(s) failed ($Shell)" }
     Write-Host "all installer checks passed ($Shell)"
+    # The refused cases leave a non-zero exit code behind, which CI would
+    # otherwise report as this script's result.
+    $global:LASTEXITCODE = 0
 } finally {
     if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
     if ($cert) { Remove-Item "Cert:\LocalMachine\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue }
