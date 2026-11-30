@@ -2,23 +2,70 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # Manual dry run: builds and signs everything, publishes nothing. Use it
+  # to check the signing setup after creating or rotating the key.
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: write     # create the GitHub release
+  id-token: write     # sign build provenance (Sigstore, keyless)
+  attestations: write # store the provenance attestations
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to full commit SHAs so a moved or compromised tag
+      # cannot change what runs with the signing key.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: goreleaser/goreleaser-action@v6
+
+      - name: Load the signing key
+        env:
+          CODER_SIGNING_KEY: ${{ secrets.CODER_SIGNING_KEY }}
+        run: |
+          if [ -z "$CODER_SIGNING_KEY" ]; then
+            echo "::error::CODER_SIGNING_KEY is not set (run scripts/rotate-signing-key.sh); refusing to build an unsigned release"
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$CODER_SIGNING_KEY" > "$RUNNER_TEMP/signing.pem"
+          echo "SIGNING_KEY_FILE=$RUNNER_TEMP/signing.pem" >> "$GITHUB_ENV"
+          # The secret must match the public key pinned in the installers and
+          # in coder itself, or nobody could verify the release.
+          openssl ec -in "$RUNNER_TEMP/signing.pem" -pubout 2>/dev/null > "$RUNNER_TEMP/signing.pub"
+          if ! cmp -s "$RUNNER_TEMP/signing.pub" internal/update/signing.pub; then
+            echo "::error::CODER_SIGNING_KEY does not match internal/update/signing.pub; commit the files updated by scripts/rotate-signing-key.sh"
+            exit 1
+          fi
+
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "~> v2"
-          args: release --clean
+          args: release --clean ${{ github.event_name == 'workflow_dispatch' && '--snapshot --skip=publish' || '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the signature and checksums
+        run: |
+          openssl dgst -sha256 -verify internal/update/signing.pub -signature dist/checksums.txt.sig dist/checksums.txt
+          cp install.sh install.ps1 dist/
+          (cd dist && sha256sum --check --strict checksums.txt)
+
+      - name: Attest build provenance
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/signing.pem" "$RUNNER_TEMP/signing.pub"

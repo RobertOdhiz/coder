@@ -18,8 +18,27 @@ archives:
         formats: [zip]
     files: [LICENSE*, NOTICE, README.md]
 
+# checksums.txt covers every archive and both installers, and is the file
+# that gets signed: verifying its signature vouches for all of them.
 checksum:
   name_template: checksums.txt
+  extra_files:
+    - glob: ./install.sh
+    - glob: ./install.ps1
+
+# Sign checksums.txt with the release key (ECDSA P-256, SHA-256), producing
+# checksums.txt.sig. The key file comes from the CODER_SIGNING_KEY secret.
+signs:
+  - id: checksums
+    artifacts: checksum
+    cmd: openssl
+    args: ["dgst", "-sha256", "-sign", "{{ .Env.SIGNING_KEY_FILE }}", "-out", "${signature}", "${artifact}"]
+    signature: "${artifact}.sig"
+
+release:
+  extra_files:
+    - glob: ./install.sh
+    - glob: ./install.ps1
 
 changelog:
   sort: asc

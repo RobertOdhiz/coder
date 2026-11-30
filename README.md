@@ -17,6 +17,7 @@ coder is built to get reliable work out of small models (7B–14B parameters) on
 - [Using coder](#using-coder)
 - [How it works](#how-it-works)
 - [Safety](#safety)
+- [Security](#security)
 - [Configuration](#configuration)
 - [Accuracy](#accuracy)
 - [Development](#development)
@@ -42,7 +43,7 @@ irm https://raw.githubusercontent.com/RobertOdhiz/coder/main/install.ps1 | iex
 go install github.com/RobertOdhiz/coder/cmd/coder@latest
 ```
 
-The installers download the release for your platform, verify its SHA-256 checksum, and put `coder` in `~/.local/bin` (or `%LOCALAPPDATA%\Programs\coder` on Windows).
+The installers download the release for your platform, verify its signature and checksum (see [Security](#security)), and put `coder` in `~/.local/bin` (or `%LOCALAPPDATA%\Programs\coder` on Windows). Nothing is installed if verification fails. Later, `coder -update` installs new releases with the same checks.
 
 coder also needs [Ollama](https://ollama.com/download) and at least one model. A code model works best:
 
@@ -173,6 +174,7 @@ coder -p "task" [flags] [folder]  run one task without the interface and exit
 -model NAME   use this model (saved to the project config)
 -yes          approve all edits, deletes and commands for this run
 -models       list installed models
+-update       update to the latest release (signature-verified)
 -version      print the version
 ```
 
@@ -212,6 +214,41 @@ A symbol index (`.coder/index.json`) lets both agents jump straight to a definit
 - Commands run in a sandbox. They have no network access and cannot write outside the project, tool caches and temp folders; `.git` and `.coder` are read-only to them (macOS: `sandbox-exec`; Linux: `bubblewrap` if installed). On top of that, on every platform including Windows, coder snapshots the project's source and config files before a command and restores anything the command changed, deleted or created, so a test or build script cannot alter your code. Package installs you approve run outside the sandbox because they need the network.
 - Every step is written to a journal before it runs. If coder is closed or crashes in the middle of a task, it offers to resume next time.
 - Before each task coder reads free memory and sizes the model's context and CPU threads so it runs alongside your other apps. Only one model is ever loaded, and Ollama unloads it when idle.
+
+## Security
+
+### Signed releases
+
+Every release's `checksums.txt` lists the SHA-256 of each archive and of both installers, and is signed with the coder release key (ECDSA P-256). The public key is pinned in `install.sh`, `install.ps1` and the `coder` binary, so:
+
+- the installers refuse to install if the signature does not verify, the checksums or archive were altered, or the signature is missing;
+- `coder -update` applies the same checks before replacing itself, atomically;
+- a mirror (`CODER_DOWNLOAD_URL`) is safe to use, because what it serves is verified against the pinned key.
+
+The installers also only use HTTPS (TLS 1.2 or newer, including redirects), reject malformed versions and URLs, extract nothing but the `coder` binary, never use `sudo`, and run only after the whole script has downloaded. Each release also carries GitHub build provenance attestations, which tie the files to the workflow run that built them. The private key exists only as a GitHub Actions secret, and the release workflow refuses to publish if it is missing or does not match the pinned public key. Workflow actions are pinned to commit hashes.
+
+Release key fingerprint (SHA-256 of the DER public key):
+
+```
+59ab20fb6a42b718d246053aadb97ca5ca6a5a1844151e6b2ef1e616472b1018
+```
+
+### Verifying a release by hand
+
+```sh
+curl -fsSLO https://github.com/RobertOdhiz/coder/releases/latest/download/checksums.txt
+curl -fsSLO https://github.com/RobertOdhiz/coder/releases/latest/download/checksums.txt.sig
+curl -fsSL https://raw.githubusercontent.com/RobertOdhiz/coder/main/internal/update/signing.pub -o coder.pub
+openssl dgst -sha256 -verify coder.pub -signature checksums.txt.sig checksums.txt   # must print "Verified OK"
+sha256sum --check --ignore-missing checksums.txt                                    # after downloading an archive
+gh attestation verify coder_linux_amd64.tar.gz --repo RobertOdhiz/coder            # optional: build provenance
+```
+
+To audit the installer before running it, download `install.sh` from a release, check it against the signed `checksums.txt` as above, read it, then run it.
+
+### Reporting a vulnerability
+
+Please report security problems privately through GitHub's [security advisories](https://github.com/RobertOdhiz/coder/security/advisories/new) rather than in a public issue.
 
 ## Configuration
 
@@ -271,7 +308,7 @@ go build -o bin/coder ./cmd/coder
 | `internal/tui` | The interface |
 | `cmd/coder-eval` | The accuracy benchmark |
 
-Releases are built by GoReleaser when a `v*` tag is pushed.
+Releases are built and signed by GoReleaser when a `v*` tag is pushed. Before the first release, create the signing key with `scripts/rotate-signing-key.sh` (it stores the private key as the `CODER_SIGNING_KEY` secret and pins the public key in the installers and `internal/update`; commit the result). The same script rotates the key. `scripts/test-installers.sh` and `scripts/test-installers.ps1` test the installers against signed, tampered and forged releases; CI runs them on every push.
 
 ## License
 

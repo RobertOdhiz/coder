@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/RobertOdhiz/coder/internal/journal"
 	"github.com/RobertOdhiz/coder/internal/ollama"
 	"github.com/RobertOdhiz/coder/internal/tui"
+	"github.com/RobertOdhiz/coder/internal/update"
 	"github.com/RobertOdhiz/coder/internal/workspace"
 )
 
@@ -57,6 +59,7 @@ Environment:
 	yes := fs.Bool("yes", false, "auto-approve all edits, deletes and commands for this run")
 	listModels := fs.Bool("models", false, "list installed models and exit")
 	prompt := fs.String("p", "", "run this task without the interface, print the result and exit")
+	doUpdate := fs.Bool("update", false, "update coder to the latest release (signature-verified)")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -66,6 +69,11 @@ Environment:
 	if *showVersion {
 		fmt.Println("coder", version)
 		return nil
+	}
+	if *doUpdate {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return update.Run(ctx, version, func(s string) { fmt.Println(s) })
 	}
 	if fs.NArg() > 1 {
 		fs.Usage()
