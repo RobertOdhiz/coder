@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -218,12 +219,94 @@ func get(ctx context.Context, url string, max int64) ([]byte, error) {
 
 var reTag = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 
+// Where the newest release is looked up. The release page redirect is
+// tried first: unlike the API it has no 60-requests-an-hour limit for
+// unauthenticated callers, which shared networks use up quickly.
+var (
+	latestPage = "https://github.com/" + Repo + "/releases/latest"
+	latestAPI  = "https://api.github.com/repos/" + Repo + "/releases/latest"
+)
+
 // Latest returns the newest release tag.
 func Latest(ctx context.Context) (string, error) {
-	b, err := get(ctx, "https://api.github.com/repos/"+Repo+"/releases/latest", maxSmall)
-	if errors.Is(err, errNotFound) {
-		return "", errors.New("no release has been published yet")
+	tag, err := latestFromRedirect(ctx)
+	if err == nil || errors.Is(err, errNoRelease) {
+		return tag, err
 	}
+	tag, apiErr := latestFromAPI(ctx)
+	if apiErr != nil {
+		return "", fmt.Errorf("%v (and via the API: %v)", err, apiErr)
+	}
+	return tag, nil
+}
+
+var errNoRelease = errors.New("no release has been published yet")
+
+// latestFromRedirect reads the tag from where github.com/…/releases/latest
+// redirects: …/releases/tag/vX.Y.Z.
+func latestFromRedirect(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, latestPage, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "coder-updater")
+	noFollow := *client
+	noFollow.Timeout = 30 * time.Second
+	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := noFollow.Do(req)
+	if err != nil {
+		return "", err
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return "", fmt.Errorf("%s: %s", latestPage, resp.Status)
+	}
+	loc, err := resp.Location()
+	if err != nil {
+		return "", err
+	}
+	if loc.Scheme != "https" {
+		return "", errors.New("refusing a non-HTTPS redirect")
+	}
+	dir, tag := path.Split(strings.TrimSuffix(loc.Path, "/"))
+	if !strings.HasSuffix(dir, "/releases/tag/") {
+		return "", errNoRelease // GitHub sends repos without releases to …/releases
+	}
+	if !reTag.MatchString(tag) {
+		return "", fmt.Errorf("unexpected release tag %q", tag)
+	}
+	return tag, nil
+}
+
+// latestFromAPI asks the GitHub API, with GITHUB_TOKEN or GH_TOKEN if set
+// (which raises the rate limit).
+func latestFromAPI(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestAPI, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "coder-updater")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	for _, env := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
+		if t := os.Getenv(env); t != "" {
+			req.Header.Set("Authorization", "Bearer "+t)
+			break
+		}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return "", errNoRelease
+	case (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) && resp.Header.Get("X-RateLimit-Remaining") == "0":
+		return "", errors.New("GitHub's API rate limit for this network is used up; try again within the hour, or set GITHUB_TOKEN")
+	case resp.StatusCode != http.StatusOK:
+		return "", fmt.Errorf("%s: %s", latestAPI, resp.Status)
+	}
+	b, err := readCapped(resp.Body, maxSmall)
 	if err != nil {
 		return "", err
 	}
