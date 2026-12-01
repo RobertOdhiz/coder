@@ -59,13 +59,16 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 			if files := a.attachFiles(mentioned); files != "" {
 				first += "\n\nFILES THE USER POINTED TO (numbered; between <<<FILE and >>>END):" + files
 			}
+			if m := a.projectMap(); m != "" {
+				first += "\n\nPROJECT LAYOUT (every directory, what it is for, and its files; these are the only paths that exist):\n" + m
+			}
 			if a.idx != nil {
 				if syms := a.idx.Relevant(task, 10); len(syms) > 0 {
 					first += "\n\nDEFINITIONS NAMED IN THE QUESTION (from the symbol index):\n" + index.Format(syms)
 				}
 			}
 		}
-		first += "\n\nThis is a question about the project. Answer it with as few tool calls as possible (at most 5): if the code above already answers it, finish right away. Otherwise use find_symbol/read_file for only what you still need. Do not change files.\n\n" + answerStyle
+		first += "\n\nThis is a question about the project. Answer it with as few tool calls as possible (at most 5): if the layout or code above already answers it, finish right away. Otherwise use find_symbol/read_file for only what you still need. Do not change files.\n\n" + answerStyle
 		return first, nil
 	}
 	if small := a.smallProject(); small != nil {

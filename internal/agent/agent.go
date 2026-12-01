@@ -161,6 +161,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 	changesAtStart := a.changeCount
 	noChangeRejects := 0
 	citedRejected := false
+	rejectedAnswer := "" // the answer the evidence check sent back
 	nextAsked := false
 	jobsReminded := false
 	verifiedAt := -1 // changeCount when tests and review last passed
@@ -282,8 +283,9 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				}
 			}
 			// Answers to questions must come from the code, with evidence.
-			if r.name == coderRole.name && !citedRejected && a.changeCount == changesAtStart && a.mode == modeQuestion && !cites(msg) {
+			if r.name == coderRole.name && !citedRejected && a.changeCount == changesAtStart && a.mode == modeQuestion && !a.answerNow && !cites(msg) {
 				citedRejected = true
+				rejectedAnswer = msg
 				hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "Your answer has no evidence. Answer the question specifically from the code: " +
 					"explain how it works, quote the key line in backticks and cite where it is, for example: `return a + b` (calc.py:2). Read the file first if needed, then finish again with the full report."}, ""))
 				continue
@@ -307,6 +309,11 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				continue
 			}
 			if r.name == coderRole.name {
+				// A retry that only says what it would do next is worse
+				// than the answer it replaces.
+				if rejectedAnswer != "" && reIntentOnly.MatchString(msg) {
+					msg = rejectedAnswer
+				}
 				if a.mode != modeChange {
 					act.Next = "" // a question's answer ends with its own offer
 				}
