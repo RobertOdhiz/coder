@@ -52,6 +52,8 @@ func roleColor(role string) lipgloss.AdaptiveColor {
 		return cAmber
 	case "reviewer":
 		return cPink
+	case "you":
+		return cAmber
 	}
 	return cAccent
 }
@@ -63,6 +65,7 @@ type state int
 const (
 	stIdle state = iota
 	stTyping
+	stShell // the user is typing a "!" command
 	stStarting
 	stExploring
 	stThinking
@@ -81,6 +84,7 @@ var stateInfo = map[state]struct {
 	color lipgloss.AdaptiveColor
 }{
 	stIdle:      {"Ready", cAccent},
+	stShell:     {"Shell", cAmber},
 	stTyping:    {"Typing", cAccent},
 	stStarting:  {"Starting", cMuted},
 	stExploring: {"Exploring", cBlue},

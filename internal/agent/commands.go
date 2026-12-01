@@ -228,6 +228,8 @@ func (a *Agent) runningJobs() []*bgJob {
 	return out
 }
 
+var rePermission = regexp.MustCompile(`(?i)(permission denied|operation not permitted|EACCES|must be run as root|requires root|are you root|sudo:|access is denied|elevated)`)
+
 var reNetworkFail = regexp.MustCompile(`(?i)(dial tcp|could not resolve|name resolution|network is unreachable|operation not permitted.*(connect|socket)|getaddrinfo|ENOTFOUND|ECONNREFUSED|temporary failure in name)`)
 
 // describeRun formats a finished command for the model.
@@ -242,7 +244,10 @@ func describeRun(r runResult, sandboxed bool) string {
 			strings.Join(r.restored, ", ") + "; those files were restored. Make code changes with edit_file/write_file."
 	}
 	if sandboxed && r.code != 0 && reNetworkFail.MatchString(out) {
-		res += "\nNOTE: the sandbox blocks network access. If this command must download something, tell the user to set sandbox_network = true in .coder/config.toml."
+		res += "\nNOTE: the sandbox blocks network access. If this command must download something, use suggest_command so the user can run it in their own terminal."
+	}
+	if r.code != 0 && rePermission.MatchString(out) {
+		res += "\nNOTE: this needs permissions you do not have. If it is really needed, use suggest_command so the user can run it (e.g. with sudo) in their own terminal."
 	}
 	return res
 }

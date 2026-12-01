@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 	"testing"
@@ -164,5 +165,67 @@ func TestQuestionMultiAndTyped(t *testing.T) {
 	m.questionKey(key("enter"))
 	if got := <-reply; got != "redis" {
 		t.Fatalf("typed answer = %q", got)
+	}
+}
+
+func TestShellModeAndSuggestions(t *testing.T) {
+	m := New(Options{})
+	m.screen, m.width, m.height = scrMain, 100, 40
+	m.input.SetValue("!git status")
+	if !m.shellMode() || m.shownState() != stShell || m.inputBorder() != cAmber {
+		t.Fatal("a ! command should switch the input to shell mode")
+	}
+	m.input.SetValue("fix the bug")
+	if m.shellMode() {
+		t.Fatal("normal text is not shell mode")
+	}
+
+	// Skipping a suggestion tells the agent.
+	reply := make(chan agent.SuggestResult, 1)
+	m.openSuggest(&agent.EvSuggest{Command: "sudo apt install sqlite3", Why: "needs root", Reply: reply})
+	if v := m.viewSuggest(); !strings.Contains(v, "$ sudo apt install sqlite3") || !strings.Contains(v, "needs root") {
+		t.Fatalf("suggest view: %s", v)
+	}
+	m.suggestKey(key("esc"))
+	if r := <-reply; r.Ran {
+		t.Fatal("skip should report not run")
+	}
+
+	// Running it (here: the command finished) returns its output.
+	reply = make(chan agent.SuggestResult, 1)
+	s := &agent.EvSuggest{Command: "echo hi", Reply: reply}
+	m.userCmdDone(userCmdDoneMsg{cmd: "echo hi", out: "hi", code: 0, suggest: s})
+	if r := <-reply; !r.Ran || r.Output != "hi" || r.Command != "echo hi" {
+		t.Fatalf("result = %+v", r)
+	}
+	if last := m.items[len(m.items)-1]; last.role != "you" || last.full != "echo hi" {
+		t.Fatalf("transcript row = %+v", last)
+	}
+}
+
+func TestCleanOutput(t *testing.T) {
+	raw := "\033[33m$ ls\033[0m\na.txt\nb.txt\n\n\033[2m[exit 0. Press enter to return to coder]\033[0m"
+	if got := cleanOutput(raw); got != "a.txt\nb.txt" {
+		t.Fatalf("clean = %q", got)
+	}
+}
+
+func TestWheelScrollsTranscript(t *testing.T) {
+	m := New(Options{})
+	m.screen, m.width, m.height = scrMain, 100, 30
+	m.layout()
+	for i := 0; i < 80; i++ {
+		m.items = append(m.items, item{kind: itInfo, text: fmt.Sprintf("line %d", i)})
+	}
+	m.refreshChat()
+	if !m.chat.AtBottom() {
+		t.Fatal("should start at the bottom")
+	}
+	m.handleMouse(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress, X: 10, Y: 10})
+	if m.chat.AtBottom() {
+		t.Fatal("the wheel should scroll the transcript up")
+	}
+	if !strings.Contains(m.viewLive(), "below") {
+		t.Fatalf("scrolled up should show an indicator, got %q", m.viewLive())
 	}
 }

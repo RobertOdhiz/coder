@@ -29,6 +29,12 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 		}
 		first += "\n\n"
 	}
+	a.userMu.Lock()
+	if len(a.userRuns) > 0 {
+		first += "COMMANDS THE USER RAN THEMSELVES (for context):\n" + strings.Join(a.userRuns, "\n") + "\n\n"
+		a.userRuns = nil
+	}
+	a.userMu.Unlock()
 	first += "TASK: " + task
 	if a.readOnly {
 		first += "\n\nINSTRUCTION: the user asked you NOT to change any files. Only read and search, then answer in finish."
@@ -37,7 +43,7 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 	switch a.mode {
 	case modeGeneral:
 		a.noExplore = true
-		return first + "\n\nThis is a general question; it does not need this project's code. Answer it directly and concisely with finish now. No tools are needed.", nil
+		return first + "\n\nThis is a general question; it does not need this project's code. Answer it directly with finish now. No tools are needed.\n\n" + answerStyle, nil
 	case modeQuestion:
 		// A question about the code: give what is cheap and relevant, and
 		// let the coder look up the rest itself. No explorer pass and no
@@ -59,7 +65,7 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 				}
 			}
 		}
-		first += "\n\nThis is a question about the project. Answer it with as few tool calls as possible: if the code above already answers it, finish right away. Otherwise use find_symbol/read_file for only what you still need. Do not change files."
+		first += "\n\nThis is a question about the project. Answer it with as few tool calls as possible (at most 5): if the code above already answers it, finish right away. Otherwise use find_symbol/read_file for only what you still need. Do not change files.\n\n" + answerStyle
 		return first, nil
 	}
 	if small := a.smallProject(); small != nil {
@@ -126,6 +132,17 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 	return first, nil
 }
 
+// NoteUserCommand records a command the user ran themselves ("!cmd" in
+// the interface) so the next task knows about it and its output.
+func (a *Agent) NoteUserCommand(cmd string, code int, out string) {
+	a.userMu.Lock()
+	defer a.userMu.Unlock()
+	a.userRuns = append(a.userRuns, fmt.Sprintf("$ %s\nexit code %d\n%s", cmd, code, headTail(strings.TrimSpace(out), 1500)))
+	if len(a.userRuns) > 3 {
+		a.userRuns = a.userRuns[len(a.userRuns)-3:]
+	}
+}
+
 // ForgetPrevious drops the follow-up context, so the next task starts
 // fresh.
 func (a *Agent) ForgetPrevious() { a.prevTask, a.prevSummary, a.prevFiles = "", "", nil }
@@ -142,6 +159,14 @@ func (a *Agent) refreshIndex(events chan<- Event) {
 	}
 	a.idx.Update(files)
 }
+
+// answerStyle tells the coder how to write an answer for a person.
+const answerStyle = `HOW TO WRITE THE ANSWER (in finish.message, as markdown):
+1. Start with a one or two sentence direct answer.
+2. Then give the details: numbered steps for anything the user has to do, bullets for lists, commands and code in fenced code blocks.
+3. Point to where things are in the code (e.g. calc.py:2) when the question is about this project.
+4. End with one short sentence offering a useful next step you could take, e.g. "Want me to add a test for this?"
+Be complete but do not pad.`
 
 var reRunTask = regexp.MustCompile(`(?i)^\s*(please\s+)?(run|execute|start)\b`)
 

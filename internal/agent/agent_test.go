@@ -1036,3 +1036,57 @@ func TestParseOptions(t *testing.T) {
 		t.Fatalf("filler options should be dropped: %+v", got)
 	}
 }
+
+func TestSuggestCommand(t *testing.T) {
+	a, reqs := newAgent(t, []string{
+		`{"thought":"s","tool":"suggest_command","command":"sudo make install","message":"needs root to write /usr/local"}`,
+		`{"thought":"d","tool":"finish","message":"installed","not_done":"none","unsure":"none","next":"run coder -version"}`,
+	}, config.Default())
+	ch := make(chan Event, 16)
+	go a.Run(context.Background(), "install it system-wide", nil, ch)
+	for e := range ch {
+		if s, ok := e.(EvSuggest); ok {
+			if s.Command != "sudo make install" || !strings.Contains(s.Why, "root") {
+				t.Fatalf("suggest = %+v", s)
+			}
+			s.Reply <- SuggestResult{Ran: true, Command: s.Command, Code: 0, Output: "installed to /usr/local/bin"}
+		}
+		if _, ok := e.(EvDone); ok {
+			break
+		}
+	}
+	if !strings.Contains(fmt.Sprint(*reqs), "The user ran: sudo make install\nexit code 0\ninstalled to /usr/local/bin") {
+		t.Fatal("the command's output should go back to the coder")
+	}
+}
+
+func TestQuestionReadingBudget(t *testing.T) {
+	script := []string{}
+	for i := 0; i < 8; i++ { // alternate two files forever, as the model did
+		script = append(script, fmt.Sprintf(`{"thought":"r","tool":"read_file","path":"%s"}`, []string{"a.go", "b.go"}[i%2]))
+	}
+	script = append(script, `{"thought":"d","tool":"finish","message":"a.go:1 and b.go:1 define packages."}`)
+	a, reqs := newAgent(t, script, config.Default())
+	for i := 0; i < 13; i++ {
+		a.WS.WriteFile(fmt.Sprintf("n%02d.txt", i), []byte("x\n"))
+	}
+	a.WS.WriteFile("a.go", []byte("package a\n"))
+	a.WS.WriteFile("b.go", []byte("package b\n"))
+	evs := drain(a, "what do a.go and b.go contain?", Allow)
+	if d := evs[len(evs)-1].(EvDone); d.Err != nil {
+		t.Fatal(d.Err)
+	}
+	var forced int
+	for i, r := range *reqs {
+		if strings.Contains(fmt.Sprint(r.Messages), "You have looked at enough") {
+			forced = i
+			if f := string(r.Format); strings.Contains(f, `"read_file"`) {
+				t.Fatal("after the budget only finish should be offered")
+			}
+			break
+		}
+	}
+	if forced == 0 || forced > 7 {
+		t.Fatalf("budget not enforced (forced at request %d of %d)", forced, len(*reqs))
+	}
+}

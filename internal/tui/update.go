@@ -38,6 +38,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleKey(msg)
 	case tea.MouseMsg:
 		return m, m.handleMouse(msg)
+	case userCmdDoneMsg:
+		return m, m.userCmdDone(msg)
 	}
 	if m.screen == scrMain {
 		var cmd tea.Cmd
@@ -122,6 +124,10 @@ func (m *Model) handleKey(k tea.KeyMsg) tea.Cmd {
 	if m.showHelp {
 		m.showHelp = false
 		return nil
+	}
+
+	if m.suggest != nil && key != "ctrl+c" {
+		return m.suggestKey(k)
 	}
 
 	if m.question != nil && key != "ctrl+c" {
@@ -288,13 +294,13 @@ func (m *Model) handleKey(k tea.KeyMsg) tea.Cmd {
 	case "pgdown", "shift+down":
 		m.chat.HalfPageDown()
 		return nil
-	case "home":
-		if m.focusSide || m.input.Value() == "" {
+	case "home", "ctrl+home":
+		if key == "ctrl+home" || m.focusSide || m.focusChat || m.input.Value() == "" {
 			m.chat.GotoTop()
 			return nil
 		}
-	case "end":
-		if m.focusSide || m.input.Value() == "" {
+	case "end", "ctrl+end":
+		if key == "ctrl+end" || m.focusSide || m.focusChat || m.input.Value() == "" || !m.chat.AtBottom() {
 			m.chat.GotoBottom()
 			return nil
 		}

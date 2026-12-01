@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/RobertOdhiz/coder/internal/workspace"
 )
@@ -61,5 +62,27 @@ func TestJournalResumeAndUndo(t *testing.T) {
 	st, _ = Load(s.Dir)
 	if st.Unfinished || len(st.Changes) != 2 || st.Changes[0].Seq != j1.Seq {
 		t.Fatalf("state after undo = %+v", st)
+	}
+}
+
+func TestHistory(t *testing.T) {
+	root := t.TempDir()
+	s1, _ := Create(root)
+	s1.Append(Entry{Type: TypeTask, Content: "fix add"})
+	s1.Append(Entry{Type: TypeDone, Content: "Fixed add."})
+	s1.Append(Entry{Type: TypeTask, Content: "explain cart"})
+	s1.Append(Entry{Type: TypeAbort, Content: "interrupted"})
+	s1.Close()
+	time.Sleep(5 * time.Millisecond) // session ids are timestamps
+	s2, _ := Create(root)
+	s2.Append(Entry{Type: TypeTask, Content: "what is x?"})
+	s2.Append(Entry{Type: TypeDone, Content: "x is 1."})
+	s2.Close()
+	h := History(root, 10)
+	if len(h) != 3 || h[0].Task != "fix add" || h[0].Result != "Fixed add." || !h[1].Stopped || h[2].Task != "what is x?" {
+		t.Fatalf("history = %+v", h)
+	}
+	if h := History(root, 2); len(h) != 2 || h[0].Task != "explain cart" {
+		t.Fatalf("limit: %+v", h)
 	}
 }

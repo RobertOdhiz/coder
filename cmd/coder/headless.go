@@ -76,6 +76,9 @@ func runHeadless(task string, ws *workspace.Workspace, client *ollama.Client, cf
 		case agent.EvApproval:
 			fmt.Fprintf(log, "%-8s   denied: %s (pass -yes to allow)\n", "", firstLine(e.Detail))
 			e.Reply <- agent.Deny
+		case agent.EvSuggest:
+			fmt.Fprintf(log, "%-8s   suggested you run: %s (%s)\n", "", e.Command, firstLine(e.Why))
+			e.Reply <- agent.SuggestResult{}
 		case agent.EvQuestion:
 			// Nobody to ask: take the coder's own recommendation if it gave one.
 			ans := ""

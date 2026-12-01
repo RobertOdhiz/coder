@@ -60,6 +60,23 @@ type EvQuestion struct {
 	Reply   chan<- string
 }
 
+// EvSuggest asks the user to run a command themselves, in their own
+// terminal: something the agent cannot or should not do (sudo, a login,
+// network access the sandbox blocks). The UI must send one SuggestResult.
+type EvSuggest struct {
+	Command string
+	Why     string
+	Reply   chan<- SuggestResult
+}
+
+// SuggestResult reports what happened to a suggested command.
+type SuggestResult struct {
+	Ran     bool
+	Command string // what the user actually ran (they may edit it)
+	Code    int
+	Output  string
+}
+
 // Option is one answer the agent suggests for a question.
 type Option struct {
 	Label       string
@@ -90,6 +107,7 @@ func (EvApproval) isEvent()   {}
 func (EvUsage) isEvent()      {}
 func (EvPlan) isEvent()       {}
 func (EvQuestion) isEvent()   {}
+func (EvSuggest) isEvent()    {}
 func (EvDone) isEvent()       {}
 
 // Decision answers an approval request.

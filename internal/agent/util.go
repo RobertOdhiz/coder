@@ -102,6 +102,9 @@ func (a *Agent) tools(r *role) []string {
 	if r != coderRole {
 		return r.tools
 	}
+	if a.answerNow {
+		return []string{ToolFinish} // reading budget for a question is spent
+	}
 	tools := modeTools(a.mode, a.task, r.tools)
 	if a.noExplore {
 		tools = without(tools, ToolExplore)

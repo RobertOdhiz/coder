@@ -98,6 +98,32 @@ func (a *Agent) execute(ctx context.Context, r *role, act Action, events chan<- 
 	case ToolCheckJob:
 		return a.checkJob(ctx, act.Message)
 
+	case ToolSuggest:
+		if err := need("command", act.Command); err != nil {
+			return "", err
+		}
+		cmd := strings.TrimSpace(act.Command)
+		if a.asked["$ "+cmd] {
+			return "", errors.New("you already suggested this command; use the result you got or continue without it")
+		}
+		if len(a.asked) >= maxQuestions {
+			return "", errors.New("question limit reached for this task; explain in not_done what the user needs to run")
+		}
+		a.asked["$ "+cmd] = true
+		reply := make(chan SuggestResult, 1)
+		events <- EvSuggest{Command: cmd, Why: act.Message, Reply: reply}
+		select {
+		case r := <-reply:
+			if !r.Ran {
+				return "The user chose not to run it. Continue without it if you can; otherwise finish and say in not_done what they need to run.", nil
+			}
+			a.runCount++
+			a.lastRun = fmt.Sprintf("$ %s (run by the user)\nexit code %d\n%s", r.Command, r.Code, truncate(r.Output, 1500))
+			return fmt.Sprintf("The user ran: %s\nexit code %d\n%s", r.Command, r.Code, truncate(strings.TrimSpace(r.Output), a.outputCap(6000))), nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+
 	case ToolList:
 		p := act.Path
 		if p == "" {

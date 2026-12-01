@@ -22,6 +22,7 @@ const (
 	ToolFinish   = "finish"
 	ToolFind     = "find_symbol"
 	ToolCheckJob = "check_job"
+	ToolSuggest  = "suggest_command"
 )
 
 var toolDocs = map[string]string{
@@ -36,6 +37,7 @@ var toolDocs = map[string]string{
 	ToolCheckJob: `check_job [message]: get the result of a background job (message = its number, e.g. "1"). Waits up to a minute; do other independent work first instead of calling it repeatedly.`,
 	ToolPlan:     `update_plan [content]: set your checklist, one step per line as "- [ ] step" or "- [x] step" when done. Send the whole list each time.`,
 	ToolAsk:      `ask_user [message, options, multi]: ask the user to decide something you cannot settle from the code: a choice between real alternatives with different outcomes. message = the question. options = one choice per line as "choice — why", your recommended choice FIRST (or "none" for an open question). multi = "yes" if several choices can be combined, else "no". The user can also type their own answer. Never ask about things you can find in the code.`,
+	ToolSuggest:  `suggest_command [command, message]: ask the user to run a command themselves, in their own terminal, for what you cannot or should not do: anything needing sudo/admin rights, logging in, network access the sandbox blocks, installing system software. message = why it is needed. You receive the command's output if they run it. Use it only when truly needed.`,
 	ToolExplore:  `explore [message]: ask the explorer agent a question about the codebase (e.g. "where is auth handled?"). It searches and reads files for you and returns a short report. Cheaper than reading many files yourself.`,
 }
 
@@ -76,6 +78,7 @@ var toolFields = map[string][]string{
 	ToolRun:      {"command"},
 	ToolPlan:     {"content"},
 	ToolAsk:      {"message", "options", "multi"},
+	ToolSuggest:  {"command", "message"},
 	ToolExplore:  {"message"},
 	ToolFinish:   {"message"},
 	ToolCheckJob: {"message"},
@@ -167,7 +170,7 @@ var coderRole = newRole(role{
   next = what should happen next, and at least one concrete suggestion (never "none").
   Write "none" for not_done or unsure when there is nothing to say.`,
 	report:  []string{"message", "not_done", "unsure", "next"},
-	tools:   []string{ToolPlan, ToolExplore, ToolFind, ToolList, ToolRead, ToolSearch, ToolWrite, ToolEdit, ToolDelete, ToolRun, ToolCheckJob, ToolAsk, ToolFinish},
+	tools:   []string{ToolPlan, ToolExplore, ToolFind, ToolList, ToolRead, ToolSearch, ToolWrite, ToolEdit, ToolDelete, ToolRun, ToolCheckJob, ToolAsk, ToolSuggest, ToolFinish},
 	journal: true,
 })
 

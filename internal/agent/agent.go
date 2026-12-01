@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RobertOdhiz/coder/internal/config"
@@ -29,6 +30,7 @@ const (
 	memoryEntries   = 20
 	maxReplyTokens  = 2048
 	maxQuestions    = 3
+	questionLookups = 5  // tool calls a question may make before it must answer
 	stallWarn       = 8  // coder steps without a file change before a warning
 	stallStop       = 14 // ... before the task is stopped
 )
@@ -68,6 +70,9 @@ type Agent struct {
 	checks                     []string        // verification that actually ran this task, for the report
 	jobs                       jobState        // background commands
 	mode                       taskMode        // what kind of request the current task is
+	userRuns                   []string        // commands the user ran with "!", for the next task
+	answerNow                  bool            // a question has used its lookups: only finish is offered
+	userMu                     sync.Mutex      // guards userRuns (written by the interface)
 	schemas                    map[string]json.RawMessage
 	planRefused                map[string]bool // plan ticks refused once for lack of evidence
 	idx                        *index.Index    // symbol index, loaded on the first task
@@ -116,6 +121,7 @@ func (a *Agent) run(ctx context.Context, task string, resume []journal.Entry, ev
 	a.planChanges, a.planRuns, a.noExplore = a.changeCount, a.runCount, false
 	a.readOnly = readOnlyTask(task)
 	a.mode = a.classify(task)
+	a.answerNow = false
 	a.checks = nil
 	a.planRefused = map[string]bool{}
 	a.taskCreated, a.hygieneDone = map[string]bool{}, false
@@ -158,6 +164,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 	nextAsked := false
 	jobsReminded := false
 	verifiedAt := -1 // changeCount when tests and review last passed
+	lookups := 0     // tool calls made while answering a question
 	planRejected := false
 	reviews := 0
 	gateRejects := 0
@@ -300,6 +307,9 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				continue
 			}
 			if r.name == coderRole.name {
+				if a.mode != modeChange {
+					act.Next = "" // a question's answer ends with its own offer
+				}
 				return report(msg, act, dedupe(a.checks)), nil
 			}
 			return msg, nil
@@ -336,6 +346,17 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 		}
 		if stall >= stallStop {
 			return "", fmt.Errorf("%s made no progress for %d steps; stopped. Changes so far are kept (ctrl+z to undo)", r.name, stallStop)
+		}
+		// Questions get a small reading budget. Without it a small model
+		// (especially with a full context) re-reads the same files instead
+		// of answering.
+		if r.name == coderRole.name && a.mode != modeChange && !a.answerNow {
+			lookups++
+			if lookups > questionLookups {
+				a.answerNow = true
+				hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "You have looked at enough. Answer the question now with finish, from what you have already read; say what you could not check, if anything."}, ""))
+				continue
+			}
 		}
 		recent = append(recent, sig)
 		if k := cycle(recent); k > 1 {

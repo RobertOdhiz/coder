@@ -73,8 +73,9 @@ type item struct {
 	// shown on the same line
 	thought    string
 	tool, path string
-	full       string // the whole command, pattern or path, for the expanded view
-	expanded   bool   // show everything for this row
+	full       string    // the whole command, pattern or path, for the expanded view
+	when       time.Time // for prompts from earlier sessions
+	expanded   bool      // show everything for this row
 	result     string
 	resultBad  bool
 }
@@ -118,6 +119,9 @@ type Model struct {
 	question     *agent.EvQuestion
 	plan         []agent.PlanItem
 	q            questionUI // state of the open question
+
+	suggest        *agent.EvSuggest // command the coder suggests the user run
+	pendingSuggest *agent.EvSuggest // suggestion being edited in the input
 
 	// running task
 	ag        *agent.Agent
@@ -277,6 +281,7 @@ func (m *Model) startSession(resume *journal.State) tea.Cmd {
 		m.changes = append([]journal.Change(nil), resume.Changes...)
 		defer m.rebuildFiles()
 	} else {
+		m.loadHistory() // before Create, so the new empty session is not read
 		m.sess, err = journal.Create(m.opt.WS.Root)
 	}
 	if err != nil {
@@ -384,6 +389,7 @@ func (m *Model) interrupt() {
 		m.question.Reply <- ""
 		m.question = nil
 	}
+	m.suggest, m.pendingSuggest = nil, nil // the agent stops waiting via its context
 	m.status = "stopping"
 	m.live = ""
 	m.layout()
@@ -526,6 +532,9 @@ func (m *Model) handleAgent(ev agent.Event) tea.Cmd {
 	case agent.EvPlan:
 		m.plan = e.Items
 		m.layout() // the side panel may appear
+	case agent.EvSuggest:
+		m.openSuggest(&e)
+		m.addItem(item{kind: itInfo, text: "coder suggests you run: " + e.Command})
 	case agent.EvQuestion:
 		m.setState(stWaiting)
 		m.openQuestion(&e)
@@ -600,6 +609,26 @@ func (m *Model) watchJobs() {
 	if changed {
 		m.layout()
 	}
+}
+
+// loadHistory shows recent tasks from earlier sessions, so reopening
+// coder continues the conversation.
+func (m *Model) loadHistory() {
+	turns := journal.History(m.opt.WS.Root, 10)
+	if len(turns) == 0 {
+		return
+	}
+	m.items = append(m.items, item{kind: itInfo, text: fmt.Sprintf("── earlier in this project (%d %s) ──", len(turns), plural(len(turns), "task", "tasks"))})
+	for _, t := range turns {
+		m.items = append(m.items, item{kind: itUser, text: t.Task, when: t.When})
+		switch {
+		case t.Stopped:
+			m.items = append(m.items, item{kind: itInfo, text: "stopped: " + firstLine(t.Result)})
+		case t.Result != "":
+			m.items = append(m.items, item{kind: itAnswer, text: t.Result})
+		}
+	}
+	m.items = append(m.items, item{kind: itInfo, text: "── now ──"})
 }
 
 // setState changes the assistant state shown in the header, live line,
@@ -694,6 +723,15 @@ func (m *Model) submit() tea.Cmd {
 	}
 	m.history = append(m.history, text)
 	m.histIdx = -1
+	if strings.HasPrefix(text, "!") {
+		cmd := strings.TrimSpace(strings.TrimPrefix(text, "!"))
+		if cmd == "" {
+			return nil
+		}
+		s := m.pendingSuggest
+		m.pendingSuggest = nil
+		return m.runUserCommand(cmd, s)
+	}
 	if strings.HasPrefix(text, "/") {
 		return m.command(text)
 	}

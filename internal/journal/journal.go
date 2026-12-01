@@ -239,6 +239,50 @@ func Load(dir string) (State, error) {
 	return st, nil
 }
 
+// Turn is one finished task from an earlier session, for showing the
+// conversation history.
+type Turn struct {
+	When    time.Time
+	Task    string
+	Result  string // the final answer or summary
+	Stopped bool   // ended with an error or interruption
+}
+
+// History returns up to n of the most recent finished tasks from earlier
+// sessions, oldest first.
+func History(root string, n int) []Turn {
+	ids := list(root)
+	var out []Turn
+	for i := len(ids) - 1; i >= 0 && len(out) < n; i-- {
+		entries, err := Read(filepath.Join(sessionsDir(root), ids[i]))
+		if err != nil {
+			continue
+		}
+		var turns []Turn
+		var cur *Turn
+		for _, e := range entries {
+			switch e.Type {
+			case TypeTask:
+				turns = append(turns, Turn{When: e.Time, Task: e.Content})
+				cur = &turns[len(turns)-1]
+			case TypeDone:
+				if cur != nil {
+					cur.Result = e.Content
+				}
+			case TypeAbort:
+				if cur != nil {
+					cur.Result, cur.Stopped = e.Content, true
+				}
+			}
+		}
+		out = append(turns, out...)
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out
+}
+
 // Latest returns the most recent session directory, or "" if none.
 func Latest(root string) string {
 	ids := list(root)

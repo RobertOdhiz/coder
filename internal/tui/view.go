@@ -88,6 +88,9 @@ func (m *Model) viewHeader() string {
 // writes and the assistant is idle.
 func (m *Model) shownState() state {
 	if !m.st.busy() && m.st != stWaiting && strings.TrimSpace(m.input.Value()) != "" {
+		if m.shellMode() {
+			return stShell
+		}
 		return stTyping
 	}
 	return m.st
@@ -104,9 +107,12 @@ func (m *Model) viewBottom() string {
 	switch {
 	case m.approval != nil:
 		parts = append(parts, m.viewApproval())
+	case m.suggest != nil:
+		parts = append(parts, m.viewSuggest())
 	case m.question != nil:
 		parts = append(parts, m.viewQuestion())
 	default:
+		m.applyInputStyle()
 		parts = append(parts, m.box(m.input.View(), m.inputBorder()))
 	}
 	parts = append(parts, m.viewShortcuts())
@@ -120,6 +126,8 @@ func (m *Model) box(s string, c lipgloss.TerminalColor) string {
 
 func (m *Model) inputBorder() lipgloss.TerminalColor {
 	switch {
+	case m.shellMode():
+		return cAmber
 	case m.focusSide:
 		return cFaint
 	case m.st.busy():
@@ -131,11 +139,15 @@ func (m *Model) inputBorder() lipgloss.TerminalColor {
 // viewLive is the one-line activity indicator above the input: what the
 // assistant is doing, its live reasoning, and progress counters.
 func (m *Model) viewLive() string {
+	scroll := m.scrollNote()
 	if !m.st.busy() && m.st != stWaiting {
 		if m.quitArmed {
 			return " " + sYellow.Render("press ctrl+c again to quit")
 		}
-		return ""
+		return scroll
+	}
+	if scroll != "" && !m.focusChat {
+		return scroll // while reading back, say how to return; the badge still shows the state
 	}
 	label := m.st.style().Bold(true).Render(stateInfo[m.st].label)
 	detail := m.status
@@ -169,12 +181,31 @@ func (m *Model) viewLive() string {
 	return spread(left, r, m.width)
 }
 
+// scrollNote tells the reader they are scrolled back in the
+// conversation, how much is below, and how to get back.
+func (m *Model) scrollNote() string {
+	if m.chat.Height == 0 || m.chat.AtBottom() {
+		return ""
+	}
+	below := m.chat.TotalLineCount() - (m.chat.YOffset + m.chat.Height)
+	if below <= 0 {
+		return ""
+	}
+	return " " + sAccentB.Render("↑ scrolled up") + sDim.Render(fmt.Sprintf(" · %d lines below · ", below)) +
+		sKey.Render("end") + sDim.Render(" or ") + sKey.Render("pgdn") + sDim.Render(" to go back down · wheel or ") +
+		sKey.Render("pgup") + sDim.Render(" to read further back")
+}
+
 type hint struct{ key, label string }
 
 func (m *Model) hints() []hint {
 	switch {
 	case m.approval != nil:
 		return []hint{{"y", "allow"}, {"a", "always"}, {"n", "deny"}, {"↑↓", "scroll"}}
+	case m.suggest != nil:
+		return []hint{{"enter", "run it in your terminal"}, {"e", "edit first"}, {"esc", "skip"}}
+	case m.shellMode():
+		return []hint{{"enter", "run in your terminal (outside the sandbox)"}, {"!", "output is shared with coder"}}
 	case m.question != nil:
 		return m.questionHints()
 	case len(m.suggestions()) > 0:
@@ -339,7 +370,11 @@ func (m *Model) renderItem(i int, it item, w int) string {
 	case itUser:
 		bar := sAccent.Render("▌ ")
 		text := lipgloss.NewStyle().Bold(true).Foreground(cText).Width(w - 3).Render(it.text)
-		return "\n " + bar + strings.ReplaceAll(text, "\n", "\n "+bar) + "\n"
+		out := "\n " + bar + strings.ReplaceAll(text, "\n", "\n "+bar)
+		if !it.when.IsZero() {
+			out += "\n " + bar + sDim.Render(it.when.Format("Mon 2 Jan 15:04"))
+		}
+		return out + "\n"
 	case itStep:
 		return m.renderStep(i, it, w)
 	case itResult:
@@ -774,6 +809,7 @@ func (m *Model) viewHelp() string {
 		{"alt+enter", "new line"},
 		{"@", "point at a file (tab completes)"},
 		{"/", "commands"},
+		{"!cmd", "run a command yourself; coder sees its output"},
 		{"↑ ↓", "previous prompts"},
 		{"esc", "stop the running task"},
 		{"ctrl+t", "show or hide the agents' thinking"},

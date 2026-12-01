@@ -128,6 +128,16 @@ Every change ends with a short report: what was done, what could not be done, wh
 
 A command still running after 30 seconds (or when you press `ctrl+g`) continues in the background. Its output goes to `.coder/jobs/…log` and a short progress file next to it is rewritten every 30 seconds. The agent carries on with work that does not depend on it and waits for the result only when it needs it; you can keep typing other requests meanwhile. Running jobs appear in the side panel, and `/jobs` lists them.
 
+### Running commands yourself
+
+Start a message with `!` to run a command in your own terminal, for example `!git status` or `!sudo apt install sqlite3`. The input turns amber to show it is a command. It runs outside the sandbox with your permissions, and prompts such as sudo's password work. Afterwards coder shows it in the transcript and gives its output to the coder with your next message.
+
+When the coder needs something only you can do (admin rights, a login, network access the sandbox blocks), it suggests a command with the reason. You can run it, edit it first, or skip it. If you run it, the output goes straight back to the coder.
+
+### Scrolling and history
+
+The whole conversation stays on screen: scroll back with the mouse wheel or trackpad, `pgup`/`pgdn`, or `home`/`end`. A bar shows when you are scrolled up and how far below the latest output is. When you open coder again in a project, your recent questions and answers from earlier sessions are shown, so it reads as one continuous chat.
+
 ### Approvals
 
 Edits are applied straight away (and can be undone). Deleting files and running commands that are not on the allow list ask first:
@@ -140,6 +150,7 @@ Edits are applied straight away (and can be undone). Deleting files and running 
 | --- | --- |
 | `enter` | Send. While a task runs, the message is queued and runs next |
 | `alt+enter` | New line |
+| `!command` | Run a command yourself; coder sees its output |
 | `@` / `/` | Complete a file path / a command |
 | `esc` | Stop the running task |
 | `ctrl+t` | Show or hide thinking |
