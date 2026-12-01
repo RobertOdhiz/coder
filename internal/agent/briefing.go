@@ -30,8 +30,10 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 		first += "\n\n"
 	}
 	a.userMu.Lock()
+	a.taskRuns = ""
 	if len(a.userRuns) > 0 {
-		first += "COMMANDS THE USER RAN THEMSELVES (for context):\n" + strings.Join(a.userRuns, "\n") + "\n\n"
+		a.taskRuns = strings.Join(a.userRuns, "\n")
+		first += "COMMANDS THE USER RAN THEMSELVES (with their output):\n" + a.taskRuns + "\n\n"
 		a.userRuns = nil
 	}
 	a.userMu.Unlock()
@@ -148,7 +150,22 @@ func (a *Agent) NoteUserCommand(cmd string, code int, out string) {
 
 // ForgetPrevious drops the follow-up context, so the next task starts
 // fresh.
-func (a *Agent) ForgetPrevious() { a.prevTask, a.prevSummary, a.prevFiles = "", "", nil }
+func (a *Agent) ForgetPrevious() {
+	a.prevTask, a.prevSummary, a.prevFiles = "", "", nil
+	a.userMu.Lock()
+	a.userRuns = nil
+	a.userMu.Unlock()
+}
+
+// ReviewCommandTask is the task coder runs after the user runs a command
+// with "!": the output is in the briefing, and coder says what it shows.
+func ReviewCommandTask(cmd string, code int) string {
+	// Worded as a question about this project, so it is answered
+	// read-only (with access to the code) and nothing is changed unasked.
+	return fmt.Sprintf("Explain what the output of the command I just ran in this project, `%s` (exit code %d), shows. "+
+		"If it succeeded and nothing looks wrong, say so briefly and finish without looking anything up. "+
+		"If something failed or looks wrong, say what the cause is (look at the code it points to) and how it could be solved, and offer to do it. Do not change files.", cmd, code)
+}
 
 // refreshIndex loads the symbol index on first use and re-parses files
 // changed since the last task (including edits made outside coder).
@@ -164,12 +181,19 @@ func (a *Agent) refreshIndex(events chan<- Event) {
 }
 
 // answerStyle tells the coder how to write an answer for a person.
-const answerStyle = `HOW TO WRITE THE ANSWER (in finish.message, as markdown):
+const answerStyle = `HOW TO WRITE THE ANSWER (in finish.message, as markdown; it is shown rendered, like a README):
 1. Start with a one or two sentence direct answer.
-2. Then give the details: numbered steps for anything the user has to do, bullets for lists, commands and code in fenced code blocks.
-3. Point to where things are in the code (e.g. calc.py:2) when the question is about this project.
-4. End with one short sentence offering a useful next step you could take, e.g. "Want me to add a test for this?"
-Be complete but do not pad.`
+2. Then explain in detail, under "## " headings for each part. Use numbered steps for anything the user has to do and bullets for lists; a table where you compare things.
+3. Put file names, paths, functions, types, flags and commands in inline code, e.g. ` + "`internal/update/update.go`" + `, ` + "`Verify`" + `.
+4. When the answer is about structure, draw the folders as a tree in a fenced text block, one line per folder or file with what it is for:
+` + "```text" + `
+internal/
+├── agent/     the tool-using loop
+└── update/    release download and signature checks
+` + "```" + `
+5. Quote key code in fenced blocks with the language (` + "```go" + `) and say where it is, e.g. calc.py:2.
+6. End with one short sentence offering a useful next step you could take, e.g. "Want me to add a test for this?"
+Be thorough: cover every part of the question. Do not repeat yourself.`
 
 var reRunTask = regexp.MustCompile(`(?i)^\s*(please\s+)?(run|execute|start)\b`)
 

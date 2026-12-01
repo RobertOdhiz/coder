@@ -74,7 +74,17 @@ func (a *Agent) guardLookup(act Action, repeated bool, events chan<- Event) (out
 	if unread := a.unreadNear(rel, 6); len(unread) > 0 {
 		b.WriteString("\nFiles nearby you have not read: " + strings.Join(unread, ", ") + ".")
 	}
-	b.WriteString("\nRead something new, or answer with finish from what you have.")
+	if a.mode != modeChange {
+		// A question that re-reads is stuck: offer only finish, with the
+		// code it needs in front of it.
+		a.answerNow = true
+		b.WriteString("\nAnswer now with finish; it is the only tool left.")
+		if ev := a.evidence(act.Thought, a.outputCap(4000)); ev != "" {
+			b.WriteString("\n\nTHE CODE YOU ALREADY READ (quote from these lines and cite them as path:line):\n" + ev)
+		}
+	} else {
+		b.WriteString("\nRead something new, or answer with finish from what you have.")
+	}
 	events <- EvStep{Role: checkerName, Action: act, Summary: "already read " + rel}
 	return b.String(), nil, true
 }
@@ -234,6 +244,9 @@ func (a *Agent) checkAnswer(ctx context.Context, answer string, events chan<- Ev
 	if m := a.projectMap(); m != "" {
 		sb.WriteString("PROJECT LAYOUT:\n" + m + "\n")
 	}
+	if a.taskRuns != "" {
+		sb.WriteString("COMMAND OUTPUT THE USER SHARED:\n" + headTail(a.taskRuns, 4000) + "\n")
+	}
 	if files := a.attachFiles(mergeFiles(a.lastExplored, a.readPaths)); files != "" {
 		sb.WriteString("FILES READ:" + files)
 	} else {
@@ -303,4 +316,64 @@ func dropEcho(field, answer string) string {
 		return ""
 	}
 	return f
+}
+
+// ---- evidence -----------------------------------------------------------
+
+// evidence returns numbered excerpts from the files read in this task,
+// around the definitions the answer or the task names (or the start of the
+// file if none match). It is put back in front of a model whose answer was
+// rejected, so it can quote instead of reading the same file again.
+func (a *Agent) evidence(answer string, limit int) string {
+	text := answer + " " + a.task
+	var b strings.Builder
+	for _, rel := range a.readPaths {
+		src := a.WS.Current(rel)
+		if src == nil {
+			continue
+		}
+		lines := strings.Split(strings.TrimSuffix(string(src), "\n"), "\n")
+		var spans [][2]int
+		if a.idx != nil {
+			for _, s := range a.idx.InFile(rel) {
+				if len(s.Name) > 2 && strings.Contains(text, s.Name) {
+					spans = append(spans, [2]int{max(1, s.Line-2), min(len(lines), s.Line+30)})
+				}
+			}
+		}
+		if len(spans) == 0 {
+			if len(b.String()) > 0 {
+				continue // only the first file falls back to its start
+			}
+			spans = [][2]int{{1, min(len(lines), 40)}}
+		}
+		last := 0
+		for _, sp := range spans {
+			if sp[0] <= last {
+				sp[0] = last + 1
+			}
+			if sp[0] > sp[1] {
+				continue
+			}
+			fmt.Fprintf(&b, "%s lines %d-%d:\n", rel, sp[0], sp[1])
+			for i := sp[0]; i <= sp[1]; i++ {
+				fmt.Fprintf(&b, "%4d| %s\n", i, lines[i-1])
+			}
+			last = sp[1]
+			if b.Len() > limit {
+				return truncate(b.String(), limit)
+			}
+		}
+	}
+	return b.String()
+}
+
+// withEvidence appends the evidence to a rejection message, telling the
+// model to quote from it rather than read again.
+func (a *Agent) withEvidence(msg, answer string) string {
+	ev := a.evidence(answer, a.outputCap(4000))
+	if ev == "" {
+		return msg
+	}
+	return msg + "\n\nTHE CODE YOU ALREADY READ (quote from these lines and cite them as path:line; do not read these files again):\n" + ev
 }

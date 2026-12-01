@@ -182,6 +182,17 @@ func firstLine(s string) string {
 
 var reThought = regexp.MustCompile(`"thought"\s*:\s*"((?:[^"\\]|\\.)*)("?)`)
 
+// shortenThought cuts the "thought" of an earlier reply to a few words.
+func shortenThought(raw string) string {
+	loc := reThought.FindStringSubmatchIndex(raw)
+	if loc == nil || loc[5] == loc[4] || loc[3]-loc[2] <= 60 { // missing, unterminated or short
+		return raw
+	}
+	t, _ := partialThought(raw)
+	short, _ := json.Marshal(oneLine(t, 50))
+	return raw[:loc[2]-1] + string(short) + raw[loc[3]+1:]
+}
+
 // partialThought extracts the "thought" field from a reply that is still
 // streaming, and whether it is complete (the model has moved on).
 func partialThought(partial string) (string, bool) {

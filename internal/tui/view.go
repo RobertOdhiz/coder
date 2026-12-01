@@ -78,9 +78,10 @@ func (m *Model) viewHeader() string {
 	if m.budget.NumCtx > 0 {
 		info += " · " + ctxfmt(m.budget.NumCtx) + " ctx"
 	}
+	ver := versionLabel(m.opt.Version)
 	pill := m.shownState().pill()
-	room := m.width - lipgloss.Width(pill) - len(info) - 16
-	left := " " + sAccentB.Render("◆ coder") + "  " + sText.Render(truncLeft(prettyPath(m.opt.WS.Root), room)) + "  " + sDim.Render(info)
+	room := m.width - lipgloss.Width(pill) - len(info) - len(ver) - 17
+	left := " " + sAccentB.Render("◆ coder") + " " + sDim.Render(ver) + "  " + sText.Render(truncLeft(prettyPath(m.opt.WS.Root), room)) + "  " + sDim.Render(info)
 	return spread(left, pill+" ", m.width) + "\n" + rule(m.width)
 }
 
@@ -290,6 +291,8 @@ func (m *Model) refreshChat() {
 	}
 	if !m.hasUserItems() {
 		add(m.viewHome(w), -1)
+	} else {
+		add(m.viewBanner(w), -1)
 	}
 	for i, it := range m.items {
 		if r := m.renderItem(i, it, w); r != "" {
@@ -300,6 +303,42 @@ func (m *Model) refreshChat() {
 	if atBottom {
 		m.chat.GotoBottom()
 	}
+}
+
+// viewBanner heads the transcript once a conversation has started: coder's
+// mark with its version, the model and the project folder.
+func (m *Model) viewBanner(w int) string {
+	info := m.opt.Config.Model
+	if m.budget.NumCtx > 0 {
+		info += " · " + ctxfmt(m.budget.NumCtx) + " context"
+	}
+	root := ""
+	if m.opt.WS != nil {
+		root = prettyPath(m.opt.WS.Root)
+	}
+	logo := []string{"▗▄▄▄▖", "▐◆ ◆▌", "▝▀▀▀▘"}
+	text := []string{
+		sAccentB.Render("coder") + " " + sDim.Render(versionLabel(m.opt.Version)),
+		sText.Render(truncRight(info, max(10, w-12))),
+		sDim.Render(truncLeft(root, max(10, w-12))),
+	}
+	var sb strings.Builder
+	sb.WriteString("\n")
+	for i := range logo {
+		sb.WriteString(" " + sAccent.Render(logo[i]) + "   " + text[i] + "\n")
+	}
+	return sb.String()
+}
+
+// versionLabel shows release versions as "v1.2.3" and dev builds as-is.
+func versionLabel(v string) string {
+	if v == "" {
+		return "dev"
+	}
+	if v[0] >= '0' && v[0] <= '9' {
+		return "v" + v
+	}
+	return v
 }
 
 func (m *Model) hasUserItems() bool {
@@ -563,9 +602,10 @@ var (
 	reBoldMD     = regexp.MustCompile(`\*\*([^*]+)\*\*`)
 )
 
-// renderMarkdown handles the small subset of markdown models use in
-// summaries: code fences, inline code, bold, headings and lists.
-func renderMarkdown(text string, w int) string {
+// renderReport handles the small subset of markdown used in report
+// sections (and is the fallback if glamour fails): code fences, inline
+// code, bold, headings and lists.
+func renderReport(text string, w int) string {
 	var out []string
 	inCode := false
 	for _, l := range strings.Split(strings.TrimSpace(text), "\n") {

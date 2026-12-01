@@ -56,7 +56,8 @@ func TestStepResultsInline(t *testing.T) {
 
 func TestRenderMarkdown(t *testing.T) {
 	out := renderMarkdown("Fixed **add** in `calc.py`:\n```python\nreturn a + b\n```\n- one", 60)
-	for _, want := range []string{"Fixed", "add", "calc.py", "  return a + b", "- one"} {
+	out = stripANSI(out)
+	for _, want := range []string{"Fixed", "add", "calc.py", "  return a + b", "• one"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
@@ -65,6 +66,30 @@ func TestRenderMarkdown(t *testing.T) {
 		t.Errorf("markup left in %q", out)
 	}
 }
+
+func TestRenderMarkdownReadme(t *testing.T) {
+	in := "Releases are checked by `Verify`.\n\n## Layout\n\n```text\ninternal/\n└── update/   release checks\n```\n\n" +
+		"## Steps\n\n1. Download\n2. Check\n   - nested\n\n| File | Purpose |\n|---|---|\n| `update.go` | verify |\n\n" +
+		"```go\nfunc Verify() error {\n\treturn nil\n}\n```\n\n**Not done:** nothing ran"
+	out := stripANSI(renderMarkdown(in, 70))
+	for _, want := range []string{"Layout", "└── update/   release checks", "1. Download", "• nested", "│ Purpose", "      return nil", "Not done: nothing ran"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"## ", "```", "**", "\n\n\n"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("%q left in\n%s", bad, out)
+		}
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasSuffix(l, " ") {
+			t.Errorf("trailing padding in %q", l)
+		}
+	}
+}
+
+func stripANSI(s string) string { return reANSI.ReplaceAllString(s, "") }
 
 func TestExpandRow(t *testing.T) {
 	m := &Model{screen: scrMain}

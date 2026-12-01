@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -36,6 +37,12 @@ func TestCheckerGuardsLookups(t *testing.T) {
 	}
 	if got := last(3); !strings.Contains(got, "already read internal/cart/cart.go") || !strings.Contains(got, "func Total") || !strings.Contains(got, "internal/cart/tax.go") {
 		t.Fatalf("re-read should summarise and point to unread files: %q", got)
+	}
+	if got := last(3); !strings.Contains(got, "THE CODE YOU ALREADY READ") || !strings.Contains(got, "   4| func Total") {
+		t.Fatalf("a question that re-reads should get the code back: %q", got)
+	}
+	if f := string((*reqs)[3].Format); strings.Contains(f, "read_file") || !strings.Contains(f, "finish") {
+		t.Fatalf("after a repeated read only finish should be offered: %s", f)
 	}
 	if !strings.Contains(last(0), "PROJECT LAYOUT") {
 		t.Fatal("the briefing should include the layout")
@@ -95,5 +102,47 @@ func TestDropEcho(t *testing.T) {
 	}
 	if dropEcho("I could not check how install.ps1 verifies on Windows.", ans) == "" {
 		t.Error("a real caveat should be kept")
+	}
+}
+
+func TestShortenThought(t *testing.T) {
+	long := strings.Repeat("The Verify function checks the signature. ", 4)
+	raw := `{"thought":"` + long + `","tool":"read_file","path":"a.go"}`
+	got := shortenThought(raw)
+	var act Action
+	if err := json.Unmarshal([]byte(got), &act); err != nil {
+		t.Fatalf("not valid JSON: %v\n%s", err, got)
+	}
+	if len(act.Thought) > 60 || act.Tool != "read_file" || act.Path != "a.go" {
+		t.Fatalf("got %+v", act)
+	}
+	if short := `{"thought":"read it","tool":"finish"}`; shortenThought(short) != short {
+		t.Fatal("short thoughts should be kept")
+	}
+}
+
+func TestWriterFormatsAnswer(t *testing.T) {
+	formatted := "Totals are computed in `Total`.\n\n## Where\n\n- `internal/cart/cart.go:4` defines `Total`\n- it returns `1`\n\nWant me to add a test?"
+	a, _ := newAgent(t, []string{
+		`{"thought":"r","tool":"read_file","path":"internal/cart/cart.go"}`,
+		"{\"thought\":\"d\",\"tool\":\"finish\",\"message\":\"Total is in `internal/cart/cart.go:4` and returns 1.\"}",
+	}, config.Default(), "WRITER:```markdown\n"+formatted+"\n```")
+	bigProject(a)
+	evs := drain(a, "where is the cart total computed?", Allow)
+	d := evs[len(evs)-1].(EvDone)
+	if d.Err != nil || d.Summary != formatted {
+		t.Fatalf("answer should be the formatted rewrite: %+v", d)
+	}
+	if wellFormatted("one plain sentence") || !wellFormatted(formatted+"\n- x") {
+		t.Fatal("wellFormatted")
+	}
+}
+
+func TestReviewCommandTaskIsReadOnlyQuestion(t *testing.T) {
+	a, _ := newAgent(t, nil, config.Default())
+	bigProject(a)
+	task := ReviewCommandTask("go test ./...", 1)
+	if m := a.classify(task); m != modeQuestion || !readOnlyTask(task) {
+		t.Fatalf("mode %v, read-only %v", m, readOnlyTask(task))
 	}
 }

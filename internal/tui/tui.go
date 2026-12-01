@@ -755,10 +755,9 @@ func (m *Model) command(text string) tea.Cmd {
 		m.showHelp = true
 	case "quit", "exit", "q":
 		return tea.Quit
-	case "clear":
-		m.items = nil
-		m.refreshChat()
-	case "new":
+	case "clear", "new":
+		// Clear the conversation: the transcript and what the next task
+		// would carry over from the previous one.
 		if m.running {
 			m.addItem(item{kind: itError, text: "finish or interrupt the current task first"})
 			return nil
@@ -767,7 +766,8 @@ func (m *Model) command(text string) tea.Cmd {
 			m.ag.ForgetPrevious()
 		}
 		m.items, m.plan = nil, nil
-		m.addItem(item{kind: itInfo, text: "starting fresh; the next task will not see the previous one"})
+		m.refreshChat()
+		m.chat.GotoTop()
 	case "undo":
 		m.undoLast()
 	case "diff":

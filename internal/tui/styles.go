@@ -52,6 +52,8 @@ func roleColor(role string) lipgloss.AdaptiveColor {
 		return cAmber
 	case "reviewer", "checker":
 		return cPink
+	case "writer":
+		return cViolet
 	case "you":
 		return cAmber
 	}

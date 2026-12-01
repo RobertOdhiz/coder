@@ -26,21 +26,29 @@ func fakeOllama(t *testing.T, script []string, reviews ...string) (*ollama.Clien
 	var reqs []ollama.ChatRequest
 	// Scripted reviewer and checker replies share "reviews"; each kind
 	// takes the next one meant for it, and approves when none is left.
-	var revs, checks []string
+	var revs, checks, writes []string
 	for _, r := range reviews {
-		if strings.Contains(r, "answers_question") {
+		if w, ok := strings.CutPrefix(r, "WRITER:"); ok {
+			writes = append(writes, w)
+		} else if strings.Contains(r, "answers_question") {
 			checks = append(checks, r)
 		} else {
 			revs = append(revs, r)
 		}
 	}
-	i, ri, ci := 0, 0, 0
+	i, ri, ci, wi := 0, 0, 0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req ollama.ChatRequest
 		json.NewDecoder(r.Body).Decode(&req)
 		mu.Lock()
 		var reply string
-		if strings.Contains(string(req.Format), `"answers_question"`) { // checker call
+		if len(req.Messages) > 0 && strings.HasPrefix(req.Messages[0].Content, "You rewrite a draft") { // writer call
+			reply = "" // keeps the draft
+			if wi < len(writes) {
+				reply = writes[wi]
+			}
+			wi++
+		} else if strings.Contains(string(req.Format), `"answers_question"`) { // checker call
 			reply = `{"answers_question":true,"unsupported":"","ok":true}`
 			if ci < len(checks) {
 				reply = checks[ci]
@@ -1092,13 +1100,12 @@ func TestQuestionReadingBudget(t *testing.T) {
 	if d := evs[len(evs)-1].(EvDone); d.Err != nil {
 		t.Fatal(d.Err)
 	}
+	// Re-reading a file it already has ends the lookups even before the
+	// budget runs out: from then on only finish is offered.
 	var forced int
 	for i, r := range *reqs {
-		if strings.Contains(fmt.Sprint(r.Messages), "You have looked at enough") {
+		if !strings.Contains(string(r.Format), `"read_file"`) {
 			forced = i
-			if f := string(r.Format); strings.Contains(f, `"read_file"`) {
-				t.Fatal("after the budget only finish should be offered")
-			}
 			break
 		}
 	}

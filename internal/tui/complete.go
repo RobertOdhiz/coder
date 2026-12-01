@@ -11,7 +11,6 @@ import (
 // command dispatcher.
 var commands = []struct{ name, desc string }{
 	{"/help", "shortcuts and commands"},
-	{"/new", "start fresh (forget the previous task)"},
 	{"/undo", "undo the last change"},
 	{"/diff", "show the last change"},
 	{"/changes", "show or hide the side panel"},
@@ -20,7 +19,7 @@ var commands = []struct{ name, desc string }{
 	{"/jobs", "background jobs and their progress files"},
 	{"/memory", "show project notes"},
 	{"/config", "where the config file is"},
-	{"/clear", "clear the screen"},
+	{"/clear", "clear the chat and start fresh (also /new)"},
 	{"/quit", "quit"},
 }
 

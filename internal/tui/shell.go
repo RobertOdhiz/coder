@@ -119,7 +119,14 @@ func (m *Model) userCmdDone(msg userCmdDoneMsg) tea.Cmd {
 		m.setState(stThinking)
 	} else if m.ag != nil && msg.err == nil {
 		m.ag.NoteUserCommand(msg.cmd, msg.code, msg.out)
-		m.addItem(item{kind: itInfo, text: "the output will be shared with coder in your next message"})
+		if m.running {
+			m.addItem(item{kind: itInfo, text: "the output will be shared with coder in your next message"})
+		} else {
+			// Like a message from the user: coder reads the output and
+			// answers (what it shows, and what to fix if it failed).
+			m.layout()
+			return m.runTask(agent.ReviewCommandTask(msg.cmd, msg.code), nil)
+		}
 	}
 	if !m.running {
 		m.setState(stIdle)

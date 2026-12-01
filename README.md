@@ -168,13 +168,13 @@ Edits are applied straight away (and can be undone). Deleting files and running 
 
 | Command | Action |
 | --- | --- |
-| `/new` | Start fresh. Otherwise follow-ups such as "now add a docstring" know about the previous task |
+| `/clear` (or `/new`) | Clear the chat and start fresh. Otherwise follow-ups such as "now add a docstring" know about the previous task |
 | `/undo`, `/diff` | Undo or show the last change |
 | `/model` | Switch model |
 | `/jobs` | Background jobs and their progress files |
 | `/memory` | Show notes kept from earlier tasks |
 | `/config` | Where the config file is |
-| `/clear`, `/quit` | Clear the screen, quit |
+| `/quit` | Quit |
 
 ### Flags
 

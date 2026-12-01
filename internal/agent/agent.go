@@ -71,6 +71,7 @@ type Agent struct {
 	jobs                       jobState        // background commands
 	mode                       taskMode        // what kind of request the current task is
 	userRuns                   []string        // commands the user ran with "!", for the next task
+	taskRuns                   string          // the userRuns this task was given, for the checker and writer
 	answerNow                  bool            // a question has used its lookups: only finish is offered
 	readPaths                  []string        // files read in this task, for the checker
 	userMu                     sync.Mutex      // guards userRuns (written by the interface)
@@ -289,8 +290,12 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 			if r.name == coderRole.name && !citedRejected && a.changeCount == changesAtStart && a.mode == modeQuestion && !a.answerNow && !cites(msg) {
 				citedRejected = true
 				rejectedAnswer = msg
-				hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "Your answer has no evidence. Answer the question specifically from the code: " +
-					"explain how it works, quote the key line in backticks and cite where it is, for example: `return a + b` (calc.py:2). Read the file first if needed, then finish again with the full report."}, ""))
+				hint := "Read the file first if needed, then finish again with the full report."
+				if len(a.readPaths) > 0 {
+					hint = "Finish again with the full report."
+				}
+				hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: a.withEvidence("Your answer has no evidence. Answer the question specifically from the code: "+
+					"explain how it works, quote the key line in backticks and cite where it is, for example: `return a + b` (calc.py:2). "+hint, msg)}, ""))
 				continue
 			}
 			// The checker compares the answer with the code that was read.
@@ -304,8 +309,8 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 					// Two more lookups to fix it, then answer.
 					a.answerNow = false
 					lookups = questionLookups - 2
-					hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "CHECKER: your answer has problems:\n- " + probs +
-						"\nFix them: check the code (at most 2 more lookups, using only real paths), then finish again with the corrected full answer."}, ""))
+					hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: a.withEvidence("CHECKER: your answer has problems:\n- "+probs+
+						"\nFix them: use the code below, or look up something you have NOT read yet (at most 2 more lookups, using only real paths), then finish again with the corrected full answer.", msg)}, ""))
 					continue
 				}
 			}
@@ -338,6 +343,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 					// Small models often pad these with a copy of the answer.
 					act.NotDone = dropEcho(act.NotDone, msg)
 					act.Unsure = dropEcho(act.Unsure, msg)
+					msg = a.present(ctx, msg, events)
 				}
 				return report(msg, act, dedupe(a.checks)), nil
 			}
@@ -462,7 +468,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 		}
 		result = truncate(result, a.outputCap(maxToolOutput))
 		hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "RESULT of " + act.Tool + ":\n" + result},
-			fmt.Sprintf("[result of %s %s omitted to save space; re-run if needed]", act.Tool, act.Path)))
+			fmt.Sprintf("[result of %s %s omitted to save space]", act.Tool, act.Path)))
 	}
 	return "", fmt.Errorf("%s stopped after %d steps without finishing (raise max_steps in .coder/config.toml)", r.name, maxSteps)
 }
@@ -504,9 +510,14 @@ func (a *Agent) decide(ctx context.Context, r *role, system ollama.Message, hist
 		}
 	}
 	for i, t := range hist {
-		if compacted[i] {
+		switch {
+		case compacted[i]:
 			msgs = append(msgs, ollama.Message{Role: t.msg.Role, Content: t.stub})
-		} else {
+		case t.msg.Role == "assistant":
+			// Small models copy their previous reply word for word; only a
+			// short form of earlier reasoning is shown back to them.
+			msgs = append(msgs, ollama.Message{Role: "assistant", Content: shortenThought(t.msg.Content)})
+		default:
 			msgs = append(msgs, t.msg)
 		}
 	}
