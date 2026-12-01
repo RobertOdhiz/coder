@@ -207,6 +207,7 @@ coder splits a task between agents that share one loaded model, so it never need
 | **coder** | Plans the task as a checklist, edits files and runs commands. |
 | **tester** | Not a model. Syntax-checks each file the moment it changes, runs the project's build and tests before a task is accepted, checks that new tests actually ran, and checks project hygiene (no hard-coded secrets, no stray files, no docs nobody asked for). |
 | **reviewer** | Checks the result against the actual diffs, files and test output, not against the coder's own summary. |
+| **checker** | Guards reading and answering. Before a read or list runs, it catches paths that don't exist (and offers the closest real ones) and repeated reads (with a summary of the file and what hasn't been read yet). After a question is answered, it checks that cited files and lines exist and that the answer is backed by the code that was read; if not, the coder gets two more lookups to fix it. |
 
 Small models make predictable mistakes, and coder corrects the ones with a clear answer instead of letting them derail a task:
 
@@ -270,7 +271,7 @@ model = "qwen2.5-coder:7b"
 keep_alive = "5m"       # how long Ollama keeps the model loaded when idle
 max_steps = 40          # tool steps per task
 num_ctx = 0             # context size; 0 picks one from free memory
-no_review = false       # skip the reviewer agent (faster, less reliable)
+no_review = false       # skip the reviewer and answer checker (faster, less reliable)
 no_sandbox = false      # run commands without the sandbox and source guard
 sandbox_network = false # let sandboxed commands use the network
 allowed_commands = ["go", "npm", "python3", "pytest"]  # run without asking

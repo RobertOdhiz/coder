@@ -24,16 +24,32 @@ import (
 func fakeOllama(t *testing.T, script []string, reviews ...string) (*ollama.Client, *[]ollama.ChatRequest) {
 	var mu sync.Mutex
 	var reqs []ollama.ChatRequest
-	i, ri := 0, 0
+	// Scripted reviewer and checker replies share "reviews"; each kind
+	// takes the next one meant for it, and approves when none is left.
+	var revs, checks []string
+	for _, r := range reviews {
+		if strings.Contains(r, "answers_question") {
+			checks = append(checks, r)
+		} else {
+			revs = append(revs, r)
+		}
+	}
+	i, ri, ci := 0, 0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req ollama.ChatRequest
 		json.NewDecoder(r.Body).Decode(&req)
 		mu.Lock()
 		var reply string
-		if strings.Contains(string(req.Format), `"complete"`) { // reviewer call
+		if strings.Contains(string(req.Format), `"answers_question"`) { // checker call
+			reply = `{"answers_question":true,"unsupported":"","ok":true}`
+			if ci < len(checks) {
+				reply = checks[ci]
+			}
+			ci++
+		} else if strings.Contains(string(req.Format), `"complete"`) { // reviewer call
 			reply = `{"problems":"","complete":true}`
-			if ri < len(reviews) {
-				reply = reviews[ri]
+			if ri < len(revs) {
+				reply = revs[ri]
 			}
 			ri++
 		} else {
@@ -276,7 +292,7 @@ func TestFalseFinishRejectedAndReadDedup(t *testing.T) {
 		t.Fatalf("done = %+v", done)
 	}
 	third := (*reqs)[2].Messages
-	if !strings.Contains(third[len(third)-1].Content, "already have this result") {
+	if !strings.Contains(third[len(third)-1].Content, "already listed") {
 		t.Fatalf("dedup note missing: %q", third[len(third)-1].Content)
 	}
 	fourth := (*reqs)[3].Messages

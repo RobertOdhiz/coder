@@ -72,6 +72,7 @@ type Agent struct {
 	mode                       taskMode        // what kind of request the current task is
 	userRuns                   []string        // commands the user ran with "!", for the next task
 	answerNow                  bool            // a question has used its lookups: only finish is offered
+	readPaths                  []string        // files read in this task, for the checker
 	userMu                     sync.Mutex      // guards userRuns (written by the interface)
 	schemas                    map[string]json.RawMessage
 	planRefused                map[string]bool // plan ticks refused once for lack of evidence
@@ -122,6 +123,7 @@ func (a *Agent) run(ctx context.Context, task string, resume []journal.Entry, ev
 	a.readOnly = readOnlyTask(task)
 	a.mode = a.classify(task)
 	a.answerNow = false
+	a.readPaths = nil
 	a.checks = nil
 	a.planRefused = map[string]bool{}
 	a.taskCreated, a.hygieneDone = map[string]bool{}, false
@@ -162,6 +164,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 	noChangeRejects := 0
 	citedRejected := false
 	rejectedAnswer := "" // the answer the evidence check sent back
+	answerChecked := false
 	nextAsked := false
 	jobsReminded := false
 	verifiedAt := -1 // changeCount when tests and review last passed
@@ -290,6 +293,22 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 					"explain how it works, quote the key line in backticks and cite where it is, for example: `return a + b` (calc.py:2). Read the file first if needed, then finish again with the full report."}, ""))
 				continue
 			}
+			// The checker compares the answer with the code that was read.
+			if r.name == coderRole.name && !answerChecked && a.mode == modeQuestion && a.changeCount == changesAtStart && !a.Config.NoReview {
+				answerChecked = true
+				if probs := a.checkAnswer(ctx, msg, events); probs != "" {
+					if ctx.Err() != nil {
+						return "", errors.New("interrupted")
+					}
+					rejectedAnswer = msg
+					// Two more lookups to fix it, then answer.
+					a.answerNow = false
+					lookups = questionLookups - 2
+					hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "CHECKER: your answer has problems:\n- " + probs +
+						"\nFix them: check the code (at most 2 more lookups, using only real paths), then finish again with the corrected full answer."}, ""))
+					continue
+				}
+			}
 			if r.name == coderRole.name && !jobsReminded {
 				if running := a.runningJobs(); len(running) > 0 {
 					jobsReminded = true
@@ -316,6 +335,9 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				}
 				if a.mode != modeChange {
 					act.Next = "" // a question's answer ends with its own offer
+					// Small models often pad these with a copy of the answer.
+					act.NotDone = dropEcho(act.NotDone, msg)
+					act.Unsure = dropEcho(act.Unsure, msg)
 				}
 				return report(msg, act, dedupe(a.checks)), nil
 			}
@@ -384,6 +406,8 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				return "", fmt.Errorf("%s kept repeating the same %s; stopped. Try rephrasing the task or a larger model", r.name, act.Tool)
 			}
 			terr = fmt.Errorf("you just made this exact %s call %d times in a row; it was not run again. Do something different", act.Tool, repeats+1)
+		} else if gout, gerr, ok := a.guardLookup(act, seen[sig], events); ok {
+			out, terr = gout, gerr
 		} else if readOnly && seen[sig] {
 			out = "You already have this result in an earlier message and nothing has changed since. Do not repeat it; use what you have"
 			if r.name == explorerRole.name {
@@ -399,6 +423,9 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 			}
 			if readOnly && terr == nil {
 				seen[sig] = true
+				if act.Tool == ToolRead {
+					a.noteRead(act.Path)
+				}
 			}
 		}
 		if ctx.Err() != nil {

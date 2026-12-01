@@ -308,3 +308,13 @@ func init() {
 		stop[w] = true
 	}
 }
+
+// InFile returns the symbols defined in one file, in file order.
+func (ix *Index) InFile(rel string) []Symbol {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	if e := ix.Files[rel]; e != nil {
+		return append([]Symbol(nil), e.Symbols...)
+	}
+	return nil
+}
