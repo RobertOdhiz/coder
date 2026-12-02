@@ -252,7 +252,7 @@ func (a *Agent) checkAnswer(ctx context.Context, answer string, events chan<- Ev
 	} else {
 		sb.WriteString("FILES READ: (none)\n")
 	}
-	res, err := a.Client.Chat(ctx, ollama.ChatRequest{
+	res, err := a.chat(ctx, ollama.ChatRequest{
 		Model: a.Model,
 		Messages: []ollama.Message{
 			{Role: "system", Content: checkPrompt},
@@ -261,7 +261,7 @@ func (a *Agent) checkAnswer(ctx context.Context, answer string, events chan<- Ev
 		Format:    checkSchema,
 		KeepAlive: a.Config.KeepAlive,
 		Options:   ollama.Options{NumCtx: a.NumCtx, NumThread: a.Threads, Temperature: 0, NumPredict: 300},
-	}, nil)
+	}, nil, events)
 	a.debugLog(checkerName, res)
 	if err == nil {
 		a.totalPrompt += res.PromptTokens

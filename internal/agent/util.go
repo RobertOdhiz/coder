@@ -203,3 +203,21 @@ func partialThought(partial string) (string, bool) {
 	t := strings.NewReplacer(`\n`, " ", `\"`, `"`, `\\`, `\`, `\t`, " ").Replace(m[1])
 	return strings.TrimSpace(t), m[2] == `"`
 }
+
+// jsonObject returns the first complete JSON object in s (for replies such
+// as "```json\n{...}\n```" or "Here is my action: {...}"), or "".
+func jsonObject(s string) string {
+	for i := strings.IndexByte(s, '{'); i >= 0; {
+		dec := json.NewDecoder(strings.NewReader(s[i:]))
+		var v map[string]json.RawMessage
+		if dec.Decode(&v) == nil {
+			return strings.TrimSpace(s[i : i+int(dec.InputOffset())])
+		}
+		j := strings.IndexByte(s[i+1:], '{')
+		if j < 0 {
+			break
+		}
+		i += 1 + j
+	}
+	return ""
+}

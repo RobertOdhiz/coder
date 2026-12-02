@@ -64,7 +64,7 @@ func (a *Agent) review(ctx context.Context, summary string, events chan<- Event)
 		sb.WriteString("\nLAST COMMAND: (none was run)\n")
 	}
 
-	res, err := a.Client.Chat(ctx, ollama.ChatRequest{
+	res, err := a.chat(ctx, ollama.ChatRequest{
 		Model: a.Model,
 		Messages: []ollama.Message{
 			{Role: "system", Content: reviewPrompt},
@@ -73,7 +73,7 @@ func (a *Agent) review(ctx context.Context, summary string, events chan<- Event)
 		Format:    reviewSchema,
 		KeepAlive: a.Config.KeepAlive,
 		Options:   ollama.Options{NumCtx: a.NumCtx, NumThread: a.Threads, Temperature: 0, NumPredict: 400},
-	}, nil)
+	}, nil, events)
 	a.debugLog("reviewer", res)
 	if err != nil {
 		return review{Complete: true}, err

@@ -37,13 +37,16 @@ const (
 
 // Agent holds everything needed to run tasks in one project.
 type Agent struct {
-	Client  *ollama.Client
-	WS      *workspace.Workspace
-	Journal *journal.Session
-	Config  config.Config
-	Model   string
-	NumCtx  int
-	Threads int
+	Client ollama.Chatter // local Ollama, or a router that also reaches hosted models
+	// Alternatives, if set, lists models to offer when the current one is
+	// unavailable (rate limited, out of quota, down, or rejecting its key).
+	Alternatives func(current string) []Alternative
+	WS           *workspace.Workspace
+	Journal      *journal.Session
+	Config       config.Config
+	Model        string
+	NumCtx       int
+	Threads      int
 
 	// session-scoped "always allow" grants
 	allowEdits, allowDeletes, allowCommands bool
@@ -533,7 +536,7 @@ func (a *Agent) decide(ctx context.Context, r *role, system ollama.Message, hist
 	defer stop()
 	var stream strings.Builder
 	runaway := ""
-	res, err := a.Client.Chat(reqCtx, ollama.ChatRequest{
+	res, err := a.chat(reqCtx, ollama.ChatRequest{
 		Model:     a.Model,
 		Messages:  msgs,
 		Format:    a.schemaFor(r),
@@ -564,7 +567,7 @@ func (a *Agent) decide(ctx context.Context, r *role, system ollama.Message, hist
 				}
 			}
 		}
-	})
+	}, events)
 	a.debugLog(r.name, res)
 	if runaway != "" && ctx.Err() == nil {
 		return Action{}, truncate(res.Content, 1500), &parseError{runaway}
@@ -579,6 +582,13 @@ func (a *Agent) decide(ctx context.Context, r *role, system ollama.Message, hist
 
 	var act Action
 	raw := strings.TrimSpace(res.Content)
+	if json.Unmarshal([]byte(raw), &act) != nil {
+		// Hosted models are not grammar-constrained: accept the object
+		// from a reply wrapped in a code fence or a sentence.
+		if obj := jsonObject(raw); obj != "" {
+			raw = obj
+		}
+	}
 	if err := json.Unmarshal([]byte(raw), &act); err != nil {
 		if res.ResponseTokens >= maxReplyTokens {
 			return act, truncate(raw, 2000), &parseError{"reply was too long and got cut off. Keep replies short; for big files write them in smaller parts with edit_file"}

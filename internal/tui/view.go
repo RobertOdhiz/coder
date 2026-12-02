@@ -895,21 +895,36 @@ func (m *Model) viewModels() string {
 	var sb strings.Builder
 	sb.WriteString(sTitle.Render("Choose a model for this project") + "\n")
 	sb.WriteString(sDim.Render(fmt.Sprintf("%.1f GB memory, %.1f GB free, %d CPUs", sysinfo.GiB(mem.Total), sysinfo.GiB(mem.Available), sysinfo.CPUs())) + "\n\n")
-	sb.WriteString(sSection.Render(pad("  MODEL", 36)+pad("SIZE", 10)+pad("PARAMS", 9)+"FIT") + "\n")
-	for i, md := range m.opt.Models {
-		b := sysinfo.Plan(mem, md.Size, sysinfo.CPUs(), false)
-		fit, fitC := "good", cGreen
-		switch {
-		case b.Warning != "":
-			fit, fitC = "tight", cRed
-		case b.NumCtx < 16384:
-			fit, fitC = "ok", cAmber
+	sb.WriteString(sSection.Render(pad("  MODEL", 44)+pad("SIZE", 10)+pad("PARAMS", 11)+"FIT") + "\n")
+	// Hosted providers list many models: show a window around the cursor.
+	rows := max(5, m.height-16)
+	first := min(max(0, m.pickIdx-rows/2), max(0, len(m.opt.Models)-rows))
+	last := min(len(m.opt.Models), first+rows)
+	if first > 0 {
+		sb.WriteString(sDim.Render(fmt.Sprintf("  ↑ %d more", first)) + "\n")
+	}
+	for i := first; i < last; i++ {
+		md := m.opt.Models[i]
+		var fit, size string
+		var fitC lipgloss.AdaptiveColor
+		if m.remote(md.Name) {
+			fit, fitC, size = "hosted", cBlue, "—"
+		} else {
+			b := sysinfo.Plan(mem, md.Size, sysinfo.CPUs(), false)
+			fit, fitC = "good", cGreen
+			switch {
+			case b.Warning != "":
+				fit, fitC = "tight", cRed
+			case b.NumCtx < 16384:
+				fit, fitC = "ok", cAmber
+			}
+			size = fmt.Sprintf("%.1f GB", float64(md.Size)/1e9)
 		}
-		name := truncRight(md.Name, 30)
+		name := truncRight(md.Name, 40)
 		if md.Name == m.opt.Config.Model {
 			name += " ●"
 		}
-		cells := pad(name, 34) + pad(fmt.Sprintf("%.1f GB", float64(md.Size)/1e9), 10) + pad(md.Details.ParameterSize, 9)
+		cells := pad(name, 44) + pad(size, 10) + pad(truncRight(md.Details.ParameterSize, 10), 11)
 		if i == m.pickIdx {
 			row := sSelMark.Render("› ") + sSel.Render(cells) + lipgloss.NewStyle().Background(cSelBg).Foreground(fitC).Bold(true).Render(fit)
 			sb.WriteString(row + sSel.Render(strings.Repeat(" ", max(0, w-lipgloss.Width(row)))) + "\n")
@@ -917,9 +932,13 @@ func (m *Model) viewModels() string {
 			sb.WriteString("  " + sText.Render(cells) + lipgloss.NewStyle().Foreground(fitC).Render(fit) + "\n")
 		}
 	}
+	if last < len(m.opt.Models) {
+		sb.WriteString(sDim.Render(fmt.Sprintf("  ↓ %d more", len(m.opt.Models)-last)) + "\n")
+	}
 	if mem.Total > 0 && float64(mem.Available) < 0.3*float64(mem.Total) {
 		sb.WriteString("\n" + sYellow.Render("▲ Free memory is low; closing other apps will speed up any model.") + "\n")
 	}
+	sb.WriteString("\n" + sDim.Render("Hosted models: connect a provider with ") + sKey.Render("coder add") + sDim.Render(" in a terminal.") + "\n")
 	sb.WriteString("\n" + sKey.Render("↑↓") + " " + sDim.Render("move") + sFaint.Render("  ·  ") + sKey.Render("enter") + " " + sDim.Render("select") +
 		sFaint.Render("  ·  ") + sKey.Render("esc") + " " + sDim.Render("back"))
 	return sb.String()

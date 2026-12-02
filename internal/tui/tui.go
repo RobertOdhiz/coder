@@ -17,19 +17,24 @@ import (
 	"github.com/RobertOdhiz/coder/internal/config"
 	"github.com/RobertOdhiz/coder/internal/journal"
 	"github.com/RobertOdhiz/coder/internal/ollama"
+	"github.com/RobertOdhiz/coder/internal/providers"
 	"github.com/RobertOdhiz/coder/internal/sysinfo"
 	"github.com/RobertOdhiz/coder/internal/workspace"
 )
 
 // Options are supplied by main.
 type Options struct {
-	WS        *workspace.Workspace
-	Client    *ollama.Client
-	Config    config.Config
-	HasConfig bool
-	Models    []ollama.Model
-	Trusted   bool
-	Version   string
+	WS       *workspace.Workspace
+	Client   *ollama.Client // local Ollama (memory, loaded models)
+	LLM      ollama.Chatter // what the agent talks to; nil = Client
+	IsRemote func(model string) bool
+	// Alternatives lists models to offer when the current one is unavailable.
+	Alternatives func(current string) []agent.Alternative
+	Config       config.Config
+	HasConfig    bool
+	Models       []ollama.Model
+	Trusted      bool
+	Version      string
 	// Resume is the state of the latest session if it has an unfinished task.
 	Resume *journal.State
 	// AutoApprove overrides config approvals (--yes).
@@ -264,6 +269,9 @@ func (m *Model) modelInstalled(name string) bool {
 	return false
 }
 
+// remote reports whether a model is hosted by a provider.
+func (m *Model) remote(name string) bool { return m.opt.IsRemote != nil && m.opt.IsRemote(name) }
+
 func (m *Model) modelSize(name string) uint64 {
 	for _, md := range m.opt.Models {
 		if md.Name == name {
@@ -293,8 +301,13 @@ func (m *Model) startSession(resume *journal.State) tea.Cmd {
 	if m.opt.AutoApprove {
 		cfg.Approve = config.Approvals{Edits: true, Deletes: true, Commands: true}
 	}
+	var llm ollama.Chatter = m.opt.Client
+	if m.opt.LLM != nil {
+		llm = m.opt.LLM
+	}
 	m.ag = &agent.Agent{
-		Client: m.opt.Client, WS: m.opt.WS, Journal: m.sess, Config: cfg,
+		Alternatives: m.opt.Alternatives,
+		Client:       llm, WS: m.opt.WS, Journal: m.sess, Config: cfg,
 		Model: cfg.Model, NumCtx: m.budget.NumCtx, Threads: m.budget.NumThread,
 	}
 	m.files = m.opt.WS.Files(5000)
@@ -322,6 +335,10 @@ func (m *Model) planBudget() {
 		}
 	}
 	m.budget = sysinfo.Plan(m.mem, m.modelSize(m.opt.Config.Model), sysinfo.CPUs(), loaded)
+	if m.remote(m.opt.Config.Model) {
+		// Hosted: the model runs elsewhere, so local memory does not limit it.
+		m.budget = sysinfo.Budget{NumCtx: providers.RemoteNumCtx, NumThread: sysinfo.CPUs()}
+	}
 	if m.opt.Config.NumCtx > 0 {
 		m.budget.NumCtx = m.opt.Config.NumCtx
 	}
@@ -535,6 +552,11 @@ func (m *Model) handleAgent(ev agent.Event) tea.Cmd {
 	case agent.EvSuggest:
 		m.openSuggest(&e)
 		m.addItem(item{kind: itInfo, text: "coder suggests you run: " + e.Command})
+	case agent.EvModelChanged:
+		// Lasts for this session; the saved project model is unchanged.
+		m.opt.Config.Model = e.Model
+		m.budget.NumCtx, m.budget.NumThread = e.NumCtx, e.Threads
+		m.addItem(item{kind: itWarn, text: fmt.Sprintf("switched to %s for this session (use /model to change)", e.Model)})
 	case agent.EvQuestion:
 		m.setState(stWaiting)
 		m.openQuestion(&e)

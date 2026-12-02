@@ -15,6 +15,7 @@ coder is built to get reliable work out of small models (7B–14B parameters) on
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Using coder](#using-coder)
+- [Hosted models](#hosted-models)
 - [How it works](#how-it-works)
 - [Safety](#safety)
 - [Security](#security)
@@ -196,6 +197,33 @@ coder -p "task" [flags] [folder]  run one task without the interface and exit
 ```sh
 coder -p "fix the failing test" ~/src/myapp
 ```
+
+## Hosted models
+
+coder runs local Ollama models by default. It can also use hosted models from these providers:
+
+| Provider | Add with | Example model |
+| --- | --- | --- |
+| Anthropic (Claude) | `coder add anthropic` | `anthropic/claude-opus-5-5` |
+| Google Gemini | `coder add gemini` | `gemini/gemini-2.5-pro` |
+| OpenAI | `coder add openai` | `openai/gpt-5` |
+| Groq | `coder add groq` | `groq/llama-3.3-70b-versatile` |
+
+`coder add` asks for an API key (the input is hidden), checks it by listing the provider's models, and saves it in your user config folder (`providers.json`, readable only by you). The provider's models then show up in `/model`, marked *hosted*. You can also pick one directly:
+
+```sh
+coder add groq
+coder -model groq/llama-3.3-70b-versatile
+```
+
+- **Keys from the environment** work without `coder add`: `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `OPENAI_API_KEY`, `GROQ_API_KEY`. For Claude, pressing enter instead of pasting a key uses your `ant auth login` credentials.
+- `coder providers` lists what is connected, with masked keys. `coder remove groq` forgets a provider and its key.
+- **Privacy:** with a hosted model, your prompts and the project files coder reads are sent to that provider. Local models never leave your machine.
+- **When a provider is unavailable** (rate limited, out of quota, down, or rejecting its key), coder first retries on its own. If it still can't get through, it asks what to do: wait and try again, switch to a model from another provider you connected, or use a local Ollama model if you have one. A switch lasts for the session; your saved model is not changed. With `coder -p`, the recommended choice is taken automatically.
+- Hosted models get a 32k context window by default (`num_ctx` in the config overrides it). They do not use your computer's memory, and Ollama does not need to be running.
+- Claude requests go through the official Anthropic SDK and Gemini through its native API. Groq and OpenAI use the OpenAI-compatible API. On Claude Fable 5.2/5.1, Opus 5.5/5 and Sonnet 5.5, a request Claude declines is passed to a fallback model automatically instead of failing the step.
+
+More providers will be added one at a time, after each is tested.
 
 ## How it works
 

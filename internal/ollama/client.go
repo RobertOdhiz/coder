@@ -71,6 +71,12 @@ func (c *Client) Loaded(ctx context.Context) ([]Model, error) {
 	return out.Models, nil
 }
 
+// Chatter is anything that can run a chat: the local Ollama client, or a
+// router that also reaches hosted models (see package providers).
+type Chatter interface {
+	Chat(ctx context.Context, req ChatRequest, onToken func(string)) (ChatResult, error)
+}
+
 // Message is one chat turn.
 type Message struct {
 	Role    string `json:"role"`
@@ -204,6 +210,47 @@ func (c *Client) getJSON(ctx context.Context, path string, v any) error {
 	return json.NewDecoder(resp.Body).Decode(v)
 }
 
+// Why a model is unavailable.
+const (
+	RateLimited = "rate limited"      // try again shortly
+	OutOfQuota  = "out of quota"      // waiting will not help soon
+	Down        = "not responding"    // outage, overload or network
+	BadKey      = "rejecting the key" // the key needs fixing
+)
+
+// UnavailableError means a model cannot be used right now, after the
+// client's own retries. The agent can then wait, switch to another
+// provider or fall back to a local model.
+type UnavailableError struct {
+	Provider   string        // e.g. "groq", "ollama"
+	Reason     string        // one of RateLimited, OutOfQuota, Down, BadKey
+	RetryAfter time.Duration // the server's hint, if any
+	Err        error
+}
+
+func (e *UnavailableError) Error() string { return e.Err.Error() }
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
+// Unavailable classifies an HTTP failure: rate limits, quota, overload,
+// outages and rejected keys. Other statuses return nil.
+func Unavailable(provider string, status int, msg string, retryAfter time.Duration, err error) *UnavailableError {
+	m := strings.ToLower(msg)
+	var reason string
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		reason = BadKey
+	case status == http.StatusTooManyRequests && (strings.Contains(m, "quota") || strings.Contains(m, "billing") || strings.Contains(m, "credit") || strings.Contains(m, "exhausted")):
+		reason = OutOfQuota
+	case status == http.StatusTooManyRequests:
+		reason = RateLimited
+	case status >= 500 || status == 0:
+		reason = Down
+	default:
+		return nil
+	}
+	return &UnavailableError{Provider: provider, Reason: reason, RetryAfter: retryAfter, Err: err}
+}
+
 // ErrNotRunning means the Ollama server could not be reached.
 var ErrNotRunning = errors.New("cannot reach Ollama — is it installed and running? (try: ollama serve)")
 
@@ -212,7 +259,7 @@ func wrapConnErr(err error) error {
 	if ctxErr {
 		return err
 	}
-	return fmt.Errorf("%w: %v", ErrNotRunning, err)
+	return &UnavailableError{Provider: "ollama", Reason: Down, Err: fmt.Errorf("%w: %v", ErrNotRunning, err)}
 }
 
 func apiError(resp *http.Response) error {

@@ -55,7 +55,7 @@ func (a *Agent) present(ctx context.Context, msg string, events chan<- Event) st
 			sb.WriteString("\nCODE (numbered lines from files that were read):\n" + ev)
 		}
 	}
-	res, err := a.Client.Chat(ctx, ollama.ChatRequest{
+	res, err := a.chat(ctx, ollama.ChatRequest{
 		Model: a.Model,
 		Messages: []ollama.Message{
 			{Role: "system", Content: writePrompt},
@@ -63,7 +63,7 @@ func (a *Agent) present(ctx context.Context, msg string, events chan<- Event) st
 		},
 		KeepAlive: a.Config.KeepAlive,
 		Options:   ollama.Options{NumCtx: a.NumCtx, NumThread: a.Threads, Temperature: 0.2, NumPredict: maxReplyTokens},
-	}, nil)
+	}, nil, events)
 	a.debugLog(writerName, res)
 	if err != nil {
 		return msg
