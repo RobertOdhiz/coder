@@ -48,6 +48,14 @@ type EvApproval struct {
 	Reply  chan<- Decision
 }
 
+// EvModelChanged reports that the agent switched model mid-task because
+// the previous one was unavailable. The switch lasts for this session.
+type EvModelChanged struct {
+	Model   string
+	NumCtx  int
+	Threads int
+}
+
 // EvPlan reports the coder's current checklist.
 type EvPlan struct{ Items []PlanItem }
 
@@ -97,18 +105,19 @@ type EvDone struct {
 	Err     error
 }
 
-func (EvStatus) isEvent()     {}
-func (EvTokens) isEvent()     {}
-func (EvThinking) isEvent()   {}
-func (EvStep) isEvent()       {}
-func (EvToolResult) isEvent() {}
-func (EvChange) isEvent()     {}
-func (EvApproval) isEvent()   {}
-func (EvUsage) isEvent()      {}
-func (EvPlan) isEvent()       {}
-func (EvQuestion) isEvent()   {}
-func (EvSuggest) isEvent()    {}
-func (EvDone) isEvent()       {}
+func (EvStatus) isEvent()       {}
+func (EvTokens) isEvent()       {}
+func (EvThinking) isEvent()     {}
+func (EvStep) isEvent()         {}
+func (EvToolResult) isEvent()   {}
+func (EvChange) isEvent()       {}
+func (EvApproval) isEvent()     {}
+func (EvUsage) isEvent()        {}
+func (EvPlan) isEvent()         {}
+func (EvQuestion) isEvent()     {}
+func (EvModelChanged) isEvent() {}
+func (EvSuggest) isEvent()      {}
+func (EvDone) isEvent()         {}
 
 // Decision answers an approval request.
 type Decision int

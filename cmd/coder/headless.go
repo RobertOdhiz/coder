@@ -14,6 +14,7 @@ import (
 	"github.com/RobertOdhiz/coder/internal/config"
 	"github.com/RobertOdhiz/coder/internal/journal"
 	"github.com/RobertOdhiz/coder/internal/ollama"
+	"github.com/RobertOdhiz/coder/internal/providers"
 	"github.com/RobertOdhiz/coder/internal/sysinfo"
 	"github.com/RobertOdhiz/coder/internal/workspace"
 )
@@ -22,7 +23,7 @@ import (
 // Progress goes to stderr and the final summary to stdout. Anything that
 // would need a person (deletes, non-allow-listed commands) is denied
 // unless yes is set; questions are left to the agent's judgement.
-func runHeadless(task string, ws *workspace.Workspace, client *ollama.Client, cfg config.Config, models []ollama.Model, yes bool) error {
+func runHeadless(task string, ws *workspace.Workspace, router *providers.Router, cfg config.Config, models []ollama.Model, yes bool) error {
 	if !config.IsTrusted(ws.Root) && !yes {
 		return errors.New("coder has not been given access to this folder yet: run it interactively once, or pass -yes")
 	}
@@ -40,6 +41,9 @@ func runHeadless(task string, ws *workspace.Workspace, client *ollama.Client, cf
 	}
 	mem, _ := sysinfo.ReadMemory()
 	budget := sysinfo.Plan(mem, size, sysinfo.CPUs(), false)
+	if router.IsRemote(cfg.Model) {
+		budget = sysinfo.Budget{NumCtx: providers.RemoteNumCtx, NumThread: sysinfo.CPUs()}
+	}
 	if cfg.NumCtx > 0 {
 		budget.NumCtx = cfg.NumCtx
 	}
@@ -52,7 +56,7 @@ func runHeadless(task string, ws *workspace.Workspace, client *ollama.Client, cf
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	ag := &agent.Agent{Client: client, WS: ws, Journal: sess, Config: cfg, Model: cfg.Model,
+	ag := &agent.Agent{Client: router, Alternatives: alternatives(router, models, cfg), WS: ws, Journal: sess, Config: cfg, Model: cfg.Model,
 		NumCtx: budget.NumCtx, Threads: budget.NumThread}
 	events := make(chan agent.Event, 64)
 	start := time.Now()
@@ -79,6 +83,8 @@ func runHeadless(task string, ws *workspace.Workspace, client *ollama.Client, cf
 		case agent.EvSuggest:
 			fmt.Fprintf(log, "%-8s   suggested you run: %s (%s)\n", "", e.Command, firstLine(e.Why))
 			e.Reply <- agent.SuggestResult{}
+		case agent.EvModelChanged:
+			fmt.Fprintf(log, "%-8s   switched to %s\n", "", e.Model)
 		case agent.EvQuestion:
 			// Nobody to ask: take the coder's own recommendation if it gave one.
 			ans := ""

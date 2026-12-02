@@ -84,11 +84,28 @@ if ($env:CODER_DOWNLOAD_URL) {
 }
 $archive = "coder_windows_$arch.zip"
 
+# Colour, step marks and the banner only in an interactive console: piped
+# output and CI logs stay plain. NO_COLOR turns it off too.
+$fancy = -not [Console]::IsOutputRedirected -and -not $env:NO_COLOR
+$oldEncoding = [Console]::OutputEncoding
+if ($fancy) {
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    Write-Host ''
+    Write-Host '  ' -NoNewline; Write-Host ([char]0x25C6 + ' coder') -ForegroundColor Cyan -NoNewline; Write-Host ' installer' -ForegroundColor DarkGray
+    Write-Host ''
+}
+function Write-Step($text) {
+    if ($fancy) { Write-Host '  ' -NoNewline; Write-Host ([char]0x2713) -ForegroundColor Green -NoNewline; Write-Host " $text" }
+    else { Write-Host $text }
+}
+
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    Write-Host "downloading $archive"
+    Write-Host "$(if ($fancy) { '  ' })downloading $archive"
+    # Invoke-WebRequest shows its own progress bar in a console.
     Invoke-WebRequest "$base/$archive" -OutFile "$tmp\$archive" -UseBasicParsing
+    if ($fancy) { Write-Step ("downloaded $archive ({0:N1} MB)" -f ((Get-Item "$tmp\$archive").Length / 1MB)) }
     Invoke-WebRequest "$base/checksums.txt" -OutFile "$tmp\checksums.txt" -UseBasicParsing
     try {
         Invoke-WebRequest "$base/checksums.txt.sig" -OutFile "$tmp\checksums.txt.sig" -UseBasicParsing
@@ -111,7 +128,8 @@ try {
     if (-not $expected) { throw "$archive is not listed in the signed checksums" }
     $actual = (Get-FileHash "$tmp\$archive" -Algorithm SHA256).Hash.ToLower()
     if ($expected -ne $actual) { throw "checksum mismatch for ${archive}: the download was altered or corrupted. Nothing was installed." }
-    Write-Host 'signature and checksum verified'
+    if ($fancy) { Write-Step 'signature verified (coder release key)'; Write-Step 'checksum matches' }
+    else { Write-Host 'signature and checksum verified' }
 
     # 3. Extract only coder.exe and install it.
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -129,8 +147,32 @@ try {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-Write-Host "installed coder to $InstallDir\coder.exe"
-Write-Host 'update later with: coder -update (verified the same way)'
+if ($fancy) {
+    Write-Step "installed to $InstallDir\coder.exe"
+    $version = ''
+    try { $version = ((& (Join-Path $InstallDir 'coder.exe') -version) -split ' ')[1] } catch {}
+    if ($version -match '^\d') { $version = "v$version" }
+    Write-Host ''
+    $logo = @(
+        '   ######  ######  ######  ####### ###### ',
+        '  ##      ##    ## ##   ## ##      ##   ##',
+        '  ##      ##    ## ##   ## #####   ###### ',
+        '  ##      ##    ## ##   ## ##      ##   ##',
+        '   ######  ######  ######  ####### ##   ##')
+    $colors = @('Cyan', 'Cyan', 'DarkCyan', 'DarkCyan', 'DarkCyan')
+    # Drawn with '#' and swapped for full blocks here, so this file stays ASCII.
+    for ($i = 0; $i -lt $logo.Count; $i++) { Write-Host ($logo[$i].Replace('#', [string][char]0x2588)) -ForegroundColor $colors[$i]; Start-Sleep -Milliseconds 40 }
+    Write-Host ''
+    Write-Host "  coder $version is installed." -NoNewline; Write-Host ' A local coding agent that checks its own work.' -ForegroundColor DarkGray
+    Write-Host ''
+    Write-Host '  Start it in a project:  ' -NoNewline; Write-Host 'cd your-project; coder' -ForegroundColor Cyan
+    Write-Host ''
+    Write-Host '  update later with: coder -update (verified the same way)' -ForegroundColor DarkGray
+    [Console]::OutputEncoding = $oldEncoding
+} else {
+    Write-Host "installed coder to $InstallDir\coder.exe"
+    Write-Host 'update later with: coder -update (verified the same way)'
+}
 
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($userPath -split ';') -notcontains $InstallDir) {

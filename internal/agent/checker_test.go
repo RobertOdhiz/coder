@@ -146,3 +146,15 @@ func TestReviewCommandTaskIsReadOnlyQuestion(t *testing.T) {
 		t.Fatalf("mode %v, read-only %v", m, readOnlyTask(task))
 	}
 }
+
+func TestJSONObjectFromWrappedReply(t *testing.T) {
+	for in, want := range map[string]string{
+		"```json\n{\"tool\":\"finish\",\"message\":\"a {b}\"}\n```": `{"tool":"finish","message":"a {b}"}`,
+		"Here you go: {\"tool\":\"list_dir\"} done":                 `{"tool":"list_dir"}`,
+		"no json here": "",
+	} {
+		if got := jsonObject(in); got != want {
+			t.Errorf("%q: got %q want %q", in, got, want)
+		}
+	}
+}

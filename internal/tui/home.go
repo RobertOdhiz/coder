@@ -178,6 +178,14 @@ func (m *Model) viewHome(w int) string {
 		{"context", sText.Render(ctxs) + sDim.Render(fmt.Sprintf(" · %d threads", m.budget.NumThread))},
 		{"memory", sText.Render(fmt.Sprintf("%.1f GB free", sysinfo.GiB(m.mem.Available))) + sDim.Render(fmt.Sprintf(" of %.0f", sysinfo.GiB(m.mem.Total)))},
 		{"status", status}}
+	if m.remote(m.opt.Config.Model) {
+		prov, _, _ := strings.Cut(m.opt.Config.Model, "/")
+		model = [][2]string{{"model", sBold.Render(m.opt.Config.Model)},
+			{"runs on", sBlue.Render(prov) + sDim.Render(" (hosted)")},
+			{"context", sText.Render(ctxs)},
+			{"privacy", sYellow.Render("prompts and files read go to " + prov)},
+			{"status", sGreen.Render("ready")}}
+	}
 
 	var recent [][2]string
 	if len(h.recent) == 0 {

@@ -20,6 +20,7 @@ import (
 	"github.com/RobertOdhiz/coder/internal/config"
 	"github.com/RobertOdhiz/coder/internal/journal"
 	"github.com/RobertOdhiz/coder/internal/ollama"
+	"github.com/RobertOdhiz/coder/internal/providers"
 	"github.com/RobertOdhiz/coder/internal/sysinfo"
 	"github.com/RobertOdhiz/coder/internal/workspace"
 )
@@ -47,7 +48,12 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	client := ollama.New()
+	// Hosted models ("groq/…", "anthropic/…") work too, once added with "coder add".
+	ps, _ := providers.Load()
+	client, errs := providers.NewRouter(ollama.New(), ps)
+	for _, e := range errs {
+		fmt.Fprintln(os.Stderr, "warning:", e)
+	}
 	threads := max(1, sysinfo.CPUs()-2)
 	base, err := os.MkdirTemp("", "coder-eval-")
 	if err != nil {
@@ -88,7 +94,7 @@ func main() {
 	}
 }
 
-func runOne(client *ollama.Client, t task, dir, model string, numCtx, threads int, timeout time.Duration, verbose bool) result {
+func runOne(client ollama.Chatter, t task, dir, model string, numCtx, threads int, timeout time.Duration, verbose bool) result {
 	r := result{task: t.name}
 	for name, body := range t.files {
 		p := filepath.Join(dir, name)

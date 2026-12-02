@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -22,6 +21,7 @@ import (
 	"github.com/RobertOdhiz/coder/internal/config"
 	"github.com/RobertOdhiz/coder/internal/journal"
 	"github.com/RobertOdhiz/coder/internal/ollama"
+	"github.com/RobertOdhiz/coder/internal/providers"
 	"github.com/RobertOdhiz/coder/internal/tui"
 	"github.com/RobertOdhiz/coder/internal/update"
 	"github.com/RobertOdhiz/coder/internal/workspace"
@@ -45,6 +45,9 @@ func run() error {
 Usage:
   coder [flags] [folder]            open folder (default: current directory)
   coder -p "task" [flags] [folder]  run one task without the interface and exit
+  coder add [provider]              connect a hosted model provider (API key)
+  coder providers                   list connected providers
+  coder remove provider             forget a provider and its key
 
 Flags:
 `, version)
@@ -53,6 +56,9 @@ Flags:
 Environment:
   OLLAMA_HOST   Ollama server address (default http://127.0.0.1:11434)
 `)
+	}
+	if handled, err := providerCommand(os.Args[1:]); handled {
+		return err
 	}
 	showVersion := fs.Bool("version", false, "print version and exit")
 	model := fs.String("model", "", "use this model (saved to the project config)")
@@ -81,19 +87,22 @@ Environment:
 	}
 
 	client := ollama.New()
-	models, err := client.Models(context.Background())
+	router, models, err := connectModels(client)
 	if err != nil {
 		return err
 	}
-	sort.Slice(models, func(i, j int) bool { return models[i].Name < models[j].Name })
 	if *listModels {
 		for _, m := range models {
-			fmt.Printf("%-40s %6.1f GB  %s\n", m.Name, float64(m.Size)/1e9, m.Details.ParameterSize)
+			if router.IsRemote(m.Name) {
+				fmt.Printf("%-40s %9s  %s\n", m.Name, "hosted", m.Details.ParameterSize)
+			} else {
+				fmt.Printf("%-40s %6.1f GB  %s\n", m.Name, float64(m.Size)/1e9, m.Details.ParameterSize)
+			}
 		}
 		return nil
 	}
 	if len(models) == 0 {
-		return errors.New("no Ollama models installed. Install one first, for example:\n\n  ollama pull qwen2.5-coder:7b")
+		return errors.New("no models available. Install a local one, for example:\n\n  ollama pull qwen2.5-coder:7b\n\nor connect a hosted provider with: coder add")
 	}
 
 	dir := "."
@@ -123,7 +132,10 @@ Environment:
 			}
 		}
 		if !found {
-			return fmt.Errorf("model %q is not installed (see: coder -models)", *model)
+			if name, ok := providers.LooksRemote(*model); ok && !router.HasProvider(name) {
+				return fmt.Errorf("provider %q is not connected; run: coder add %s", name, name)
+			}
+			return fmt.Errorf("model %q is not available (see: coder -models)", *model)
 		}
 		if config.IsTrusted(ws.Root) {
 			if err := config.Save(ws.Root, cfg); err != nil {
@@ -133,7 +145,7 @@ Environment:
 	}
 
 	if *prompt != "" {
-		return runHeadless(*prompt, ws, client, cfg, models, *yes)
+		return runHeadless(*prompt, ws, router, cfg, models, *yes)
 	}
 
 	var resume *journal.State
@@ -144,7 +156,7 @@ Environment:
 	}
 
 	m := tui.New(tui.Options{
-		WS: ws, Client: client, Config: cfg, HasConfig: hasCfg, Models: models,
+		WS: ws, Client: client, LLM: router, IsRemote: router.IsRemote, Alternatives: alternatives(router, models, cfg), Config: cfg, HasConfig: hasCfg, Models: models,
 		Trusted: config.IsTrusted(ws.Root), Version: version, Resume: resume, AutoApprove: *yes,
 	})
 	// Mouse: click a step to expand it, wheel to scroll. Text can still be

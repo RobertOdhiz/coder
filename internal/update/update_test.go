@@ -5,13 +5,19 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -115,5 +121,63 @@ func TestExtractFromZip(t *testing.T) {
 	b, err := Extract("coder_windows_amd64.zip", buf.Bytes())
 	if err != nil || string(b) != "win-binary" {
 		t.Fatalf("extract = %q %v", b, err)
+	}
+}
+
+// withServers points the release lookups at a test server.
+func withServers(t *testing.T, h http.HandlerFunc) {
+	t.Helper()
+	srv := httptest.NewTLSServer(h)
+	t.Cleanup(srv.Close)
+	oldClient, oldPage, oldAPI := client, latestPage, latestAPI
+	t.Cleanup(func() { client, latestPage, latestAPI = oldClient, oldPage, oldAPI })
+	client = srv.Client()
+	latestPage, latestAPI = srv.URL+"/RobertOdhiz/coder/releases/latest", srv.URL+"/api/latest"
+}
+
+func TestLatestUsesReleaseRedirect(t *testing.T) {
+	apiCalls := 0
+	withServers(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/latest" {
+			apiCalls++
+		}
+		http.Redirect(w, r, "https://github.com/RobertOdhiz/coder/releases/tag/v0.3.1", http.StatusFound)
+	})
+	tag, err := Latest(context.Background())
+	if err != nil || tag != "v0.3.1" || apiCalls != 0 {
+		t.Fatalf("tag %q err %v api calls %d", tag, err, apiCalls)
+	}
+}
+
+func TestLatestFallsBackToAPI(t *testing.T) {
+	withServers(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/latest" {
+			fmt.Fprint(w, `{"tag_name":"v0.3.2"}`)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	if tag, err := Latest(context.Background()); err != nil || tag != "v0.3.2" {
+		t.Fatalf("tag %q err %v", tag, err)
+	}
+}
+
+func TestLatestNoReleaseAndRateLimit(t *testing.T) {
+	withServers(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://github.com/RobertOdhiz/coder/releases", http.StatusFound)
+	})
+	if _, err := Latest(context.Background()); !errors.Is(err, errNoRelease) {
+		t.Fatalf("got %v", err)
+	}
+	withServers(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/latest" {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	})
+	if _, err := Latest(context.Background()); err == nil || !strings.Contains(err.Error(), "rate limit") {
+		t.Fatalf("got %v", err)
 	}
 }
