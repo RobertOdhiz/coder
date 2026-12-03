@@ -170,3 +170,25 @@ func TestAgentOverOllamaCloud(t *testing.T) {
 	}
 	checkDone(t, runAgent(t, router, models[0].Name))
 }
+
+func TestAgentRecoversFromGroqJSONStreamError(t *testing.T) {
+	s := &script{steps: steps}
+	var rejected int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := prompt(r)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if strings.Contains(body, `"response_format":`) {
+			rejected++
+			fmt.Fprint(w, "data: {\"error\":{\"message\":\"Failed to validate JSON. Please adjust your prompt. See 'failed_generation' for more details.\"}}\n\n")
+			return
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\ndata: [DONE]\n\n", jsonString(s.reply(body)))
+	}))
+	defer srv.Close()
+	router, _ := providers.NewRouter(nil, nil)
+	router.Add("groq", providers.NewOpenAI("groq", srv.URL, "k"))
+	checkDone(t, runAgent(t, router, "groq/openai/gpt-oss-120b"))
+	if rejected != 1 {
+		t.Fatalf("JSON mode was rejected %d times, want once", rejected)
+	}
+}

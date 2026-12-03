@@ -56,7 +56,7 @@ func runHeadless(task string, ws *workspace.Workspace, router *providers.Router,
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	ag := &agent.Agent{Client: router, Alternatives: alternatives(router, models, cfg), WS: ws, Journal: sess, Config: cfg, Model: cfg.Model,
+	ag := &agent.Agent{Client: router, Alternatives: alternatives(router, models, cfg), ChooseSpecialist: specialistChooser(router, models), WS: ws, Journal: sess, Config: cfg, Model: cfg.Model,
 		NumCtx: budget.NumCtx, Threads: budget.NumThread}
 	events := make(chan agent.Event, 64)
 	start := time.Now()
@@ -66,6 +66,10 @@ func runHeadless(task string, ws *workspace.Workspace, router *providers.Router,
 	changes := 0
 	for ev := range events {
 		switch e := ev.(type) {
+		case agent.EvStatus:
+			if strings.HasPrefix(e.Text, "checker verifying the answer with ") || strings.HasPrefix(e.Text, "reviewer checking with ") {
+				fmt.Fprintln(log, e.Text)
+			}
 		case agent.EvStep:
 			if e.Summary != "" && e.Action.Tool != agent.ToolFinish || e.Role == "tester" || e.Role == "reviewer" {
 				fmt.Fprintf(log, "%-8s %s\n", e.Role, e.Summary)
@@ -86,10 +90,10 @@ func runHeadless(task string, ws *workspace.Workspace, router *providers.Router,
 		case agent.EvModelChanged:
 			fmt.Fprintf(log, "%-8s   switched to %s\n", "", e.Model)
 		case agent.EvQuestion:
-			// Nobody to ask: take the coder's own recommendation if it gave one.
+			// Accept automatic provider recovery. Decisions about the task need user input.
 			ans := ""
 			for _, o := range e.Options {
-				if o.Recommended {
+				if e.Automatic && o.Recommended {
 					ans = "I choose: " + o.Label
 				}
 			}

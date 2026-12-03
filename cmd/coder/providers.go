@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -249,4 +250,93 @@ func alternatives(router *providers.Router, models []ollama.Model, cfg config.Co
 		}
 		return out
 	}
+}
+
+// specialistChooser recomputes the memory budget at the start of each
+// task and uses the current catalog without making more provider calls.
+func specialistChooser(router *providers.Router, models []ollama.Model) func(string) agent.Specialist {
+	return func(main string) agent.Specialist {
+		mem, _ := sysinfo.ReadMemory()
+		return pickSpecialist(router, models, main, mem)
+	}
+}
+
+func pickSpecialist(router *providers.Router, models []ollama.Model, main string, mem sysinfo.Memory) agent.Specialist {
+	if mem.Total > 0 && router.Ollama.IsLoopback() {
+		if !router.IsRemote(main) {
+			// Leave room for the main model even when Ollama has not loaded it yet.
+			for _, m := range models {
+				if m.Name == main {
+					mem.Available -= min(mem.Available, m.Size)
+					break
+				}
+			}
+		}
+
+		var pick agent.Specialist
+		var pickSize uint64
+		var pickCoder bool
+		for _, m := range models {
+			if m.Name == main || router.IsRemote(m.Name) || !m.IsLocalChat() {
+				continue
+			}
+			budget := sysinfo.Plan(mem, m.Size, sysinfo.CPUs(), false)
+			if budget.Warning != "" || budget.NumCtx < 8192 {
+				continue
+			}
+			coder := strings.Contains(strings.ToLower(m.Name), "coder")
+			if pick.Model == "" || coder && !pickCoder || coder == pickCoder && m.Size < pickSize {
+				pick = agent.Specialist{Model: m.Name, NumCtx: budget.NumCtx, Threads: budget.NumThread}
+				pickSize, pickCoder = m.Size, coder
+			}
+		}
+		if pick.Model != "" {
+			return pick
+		}
+	}
+
+	// A hosted main model may use another listed chat model from the same
+	// provider. Never introduce a second hosted provider automatically.
+	if router.IsRemote(main) {
+		if sibling := smallerSibling(main, models); sibling != "" {
+			return agent.Specialist{Model: sibling, NumCtx: providers.RemoteNumCtx}
+		}
+		provider, _, _ := strings.Cut(main, "/")
+		if preset, ok := providers.FindPreset(provider); ok && preset.Example != "" {
+			for _, m := range models {
+				if m.Name != main && m.Name == provider+"/"+preset.Example {
+					return agent.Specialist{Model: m.Name, NumCtx: providers.RemoteNumCtx}
+				}
+			}
+		}
+	}
+	return agent.Specialist{}
+}
+
+var parameterSuffix = regexp.MustCompile(`(?i)[-:]([0-9]+)b$`)
+
+// smallerSibling uses parameter counts only to find a cheaper-to-run
+// variant in the same named family, never to compare unrelated models.
+func smallerSibling(main string, models []ollama.Model) string {
+	match := parameterSuffix.FindStringSubmatchIndex(main)
+	if match == nil {
+		return ""
+	}
+	family := main[:match[2]]
+	smallest, _ := strconv.Atoi(main[match[2]:match[3]])
+	pick := ""
+	for _, m := range models {
+		if !strings.HasPrefix(m.Name, family) {
+			continue
+		}
+		size, ok := strings.CutSuffix(m.Name[len(family):], "b")
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(size)
+		if err == nil && n > 0 && n < smallest {
+			pick, smallest = m.Name, n
+		}
+	}
+	return pick
 }

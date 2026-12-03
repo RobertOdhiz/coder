@@ -40,17 +40,19 @@ type Agent struct {
 	Client ollama.Chatter // local Ollama, or a router that also reaches hosted models
 	// Alternatives, if set, lists models to offer when the current one is
 	// unavailable (rate limited, out of quota, down, or rejecting its key).
-	Alternatives func(current string) []Alternative
-	WS           *workspace.Workspace
-	Journal      *journal.Session
-	Config       config.Config
-	Model        string
-	NumCtx       int
-	Threads      int
+	Alternatives     func(current string) []Alternative
+	ChooseSpecialist func(current string) Specialist
+	WS               *workspace.Workspace
+	Journal          *journal.Session
+	Config           config.Config
+	Model            string
+	NumCtx           int
+	Threads          int
 
 	// session-scoped "always allow" grants
 	allowEdits, allowDeletes, allowCommands bool
 
+	specialist                 Specialist
 	totalPrompt, totalResponse int
 	changeCount                int               // file changes applied this session
 	filesRead                  map[string]bool   // set while the explorer runs
@@ -68,6 +70,7 @@ type Agent struct {
 	ctx                        context.Context // current task's context
 	runCount                   int             // commands run this session
 	planChanges, planRuns      int             // changeCount/runCount when the plan was last saved
+	unansweredQuestion         bool            // a material clarification received no answer
 	noExplore                  bool            // the whole project is in the coder's first message
 	readOnly                   bool            // the user said not to change files
 	checks                     []string        // verification that actually ran this task, for the report
@@ -126,8 +129,13 @@ func (a *Agent) run(ctx context.Context, task string, resume []journal.Entry, ev
 	a.planChanges, a.planRuns, a.noExplore = a.changeCount, a.runCount, false
 	a.readOnly = readOnlyTask(task)
 	a.mode = a.classify(task)
+	a.specialist = Specialist{}
+	if a.mode != modeGeneral && a.ChooseSpecialist != nil {
+		a.specialist = a.ChooseSpecialist(a.Model)
+	}
 	a.answerNow = false
-	a.readPaths = nil
+	a.unansweredQuestion = false
+	a.readPaths, a.lastExplored = nil, nil
 	a.checks = nil
 	a.planRefused = map[string]bool{}
 	a.taskCreated, a.hygieneDone = map[string]bool{}, false
@@ -186,7 +194,13 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 		if err := ctx.Err(); err != nil {
 			return "", errors.New("interrupted")
 		}
-		events <- EvStatus{Text: r.name + " thinking"}
+		status := r.name + " thinking"
+		if r == explorerRole {
+			if model := a.specialistModel(a.Config.ExplorerModel); model != "" {
+				status += " with " + model
+			}
+		}
+		events <- EvStatus{Text: status}
 		act, raw, err := a.decide(ctx, r, system, hist, events)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -212,7 +226,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				msg = act.Thought
 			}
 			// Small models sometimes "finish" claiming work they never did.
-			if r.name == coderRole.name && noChangeRejects < 2 && a.changeCount == changesAtStart && a.mode == modeChange && !a.readOnly && (claimsChange(msg) || reNeedsChange.MatchString(a.task)) {
+			if r.name == coderRole.name && noChangeRejects < 2 && a.changeCount == changesAtStart && a.mode == modeChange && !a.readOnly && !a.unansweredQuestion && (claimsChange(msg) || reNeedsChange.MatchString(a.task)) {
 				noChangeRejects++
 				why := "the task asks for a code change"
 				if claimsChange(msg) {
@@ -277,6 +291,9 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				rv, rerr := a.review(ctx, msg, events)
 				if ctx.Err() != nil {
 					return "", errors.New("interrupted")
+				}
+				if rerr != nil && a.specialistModel(a.Config.ReviewModel) != "" {
+					events <- EvStep{Role: "reviewer", Action: Action{Tool: ToolFinish}, Summary: "could not review with " + a.specialistModel(a.Config.ReviewModel) + ": " + oneLine(rerr.Error(), 120)}
 				}
 				if rerr == nil && rv.Complete {
 					a.checks = append(a.checks, "reviewer approved")
@@ -489,7 +506,11 @@ func (e *parseError) Error() string { return e.msg }
 func (a *Agent) decide(ctx context.Context, r *role, system ollama.Message, hist []turn, events chan<- Event) (Action, string, error) {
 	msgs := make([]ollama.Message, 0, len(hist)+1)
 	msgs = append(msgs, system)
-	budget := int(float64(a.NumCtx) * compactFraction)
+	model := ""
+	if r == explorerRole {
+		model = a.specialistModel(a.Config.ExplorerModel)
+	}
+	budget := int(float64(a.specialistContext(model)) * compactFraction)
 	// Estimate ~4 chars/token; compact oldest compactable turns until under budget.
 	est := estimateTokens(system.Content)
 	for _, t := range hist {
@@ -531,7 +552,7 @@ func (a *Agent) decide(ctx context.Context, r *role, system ollama.Message, hist
 	defer stop()
 	var stream strings.Builder
 	runaway := ""
-	res, err := a.chat(reqCtx, ollama.ChatRequest{
+	res, err := a.chatWithModel(reqCtx, model, ollama.ChatRequest{
 		Model:     a.Model,
 		Messages:  msgs,
 		Format:    a.schemaFor(r),

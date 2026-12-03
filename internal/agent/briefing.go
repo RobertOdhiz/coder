@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/RobertOdhiz/coder/internal/index"
 	"github.com/RobertOdhiz/coder/internal/ollama"
@@ -45,7 +46,7 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 	switch a.mode {
 	case modeGeneral:
 		a.noExplore = true
-		return first + "\n\nThis is a general question; it does not need this project's code. Answer it directly with finish now. No tools are needed.\n\n" + answerStyle, nil
+		return first + "\n\nThis is a general question; it does not need this project's code. Answer it directly with finish now. If the question itself has materially different interpretations, ask a focused follow-up in your response.\n\n" + answerStyle, nil
 	case modeQuestion:
 		// A question about the code: give what is cheap and relevant, and
 		// let the coder look up the rest itself. No explorer pass and no
@@ -70,7 +71,7 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 				}
 			}
 		}
-		first += "\n\nThis is a question about the project. Answer it with as few tool calls as possible (at most 5): if the layout or code above already answers it, finish right away. Otherwise use find_symbol/read_file for only what you still need. Do not change files.\n\n" + answerStyle
+		first += "\n\nThis is a question about the project. Answer it with as few tool calls as possible (at most 5): if the layout or code above already answers it, finish right away. Otherwise use find_symbol/read_file for only what you still need. If the question has materially different interpretations that the evidence cannot settle, use ask_user to clarify. Do not change files.\n\n" + answerStyle
 		return first, nil
 	}
 	if small := a.smallProject(); small != nil {
@@ -81,19 +82,13 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 		if files := a.attachFiles(small); files != "" {
 			first += "\n\nPROJECT FILES (the whole project; numbered, between <<<FILE and >>>END; no changes have been made yet):" + files
 		}
+	} else if files := a.attachFiles(mentioned); files != "" {
+		a.lastExplored = mentioned
+		first += "\n\nFILES THE USER POINTED TO (numbered; between <<<FILE and >>>END):" + files
 	} else if reRunTask.MatchString(task) {
 		// "run X": nothing to research first.
 		a.noExplore = true
-		if files := a.attachFiles(mentioned); files != "" {
-			first += "\n\nFILES THE USER POINTED TO (numbered; between <<<FILE and >>>END):" + files
-		}
 	} else if len(a.WS.Files(1)) > 0 {
-		// Files the user pointed at with @path are the best hint there is.
-		if len(mentioned) > 0 {
-			if files := a.attachFiles(mentioned); files != "" {
-				first += "\n\nFILES THE USER POINTED TO (numbered; between <<<FILE and >>>END):" + files
-			}
-		}
 		// Symbols named in the task tell both agents where to look first.
 		hint := ""
 		if a.idx != nil {
@@ -111,9 +106,9 @@ func (a *Agent) briefing(ctx context.Context, task string, events chan<- Event) 
 		a.lastExplored = mergeFiles(a.lastExplored, mentioned)
 		if err == nil && brief != "" {
 			first += "\n\nEXPLORER NOTES (a read-only agent's description of the code as it is NOW; no changes have been made yet, that is your job):\n" + brief
-			if files := a.attachFiles(a.lastExplored); files != "" {
-				first += "\n\nCURRENT FILE CONTENTS (numbered; between <<<FILE and >>>END):" + files
-			}
+		}
+		if files := a.attachFiles(a.lastExplored); files != "" {
+			first += "\n\nCURRENT FILE CONTENTS (numbered; between <<<FILE and >>>END):" + files
 		}
 	}
 	p := a.profile()
@@ -192,7 +187,7 @@ internal/
 └── update/    release download and signature checks
 ` + "```" + `
 5. Quote key code in fenced blocks with the language (` + "```go" + `) and say where it is, e.g. calc.py:2.
-6. End with one short sentence offering a useful next step you could take, e.g. "Want me to add a test for this?"
+6. End when the question is answered.
 Be thorough: cover every part of the question. Do not repeat yourself.`
 
 var reRunTask = regexp.MustCompile(`(?i)^\s*(please\s+)?(run|execute|start)\b`)
@@ -269,7 +264,13 @@ func (a *Agent) explore(ctx context.Context, question string, events chan<- Even
 	hist := []turn{{msg: ollama.Message{Role: "user", Content: "The coding agent has been asked:\n\"" + question +
 		"\"\nResearch the codebase so it can do this. Do not do it yourself; report what the code looks like now."}}}
 	a.filesRead = map[string]bool{}
-	report, err := a.loop(ctx, explorerRole, system, hist, events)
+	exploreCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	report, err := a.loop(exploreCtx, explorerRole, system, hist, events)
+	if ctx.Err() == nil && errors.Is(exploreCtx.Err(), context.DeadlineExceeded) {
+		events <- EvStatus{Text: "explorer timed out; continuing with the available evidence"}
+		report, err = "The explorer reached its time limit. Use the project tree and look up only what you still need.", nil
+	}
 	a.lastExplored = a.lastExplored[:0]
 	for f := range a.filesRead {
 		a.lastExplored = append(a.lastExplored, f)

@@ -25,7 +25,7 @@ Rules:
 - Use numbered steps for things the user has to do, bullets for lists, a table when comparing things.
 - If the question is about structure or where things live, include a folder tree in a fenced text block, one line per folder or file with what it is for, using ├── and └──.
 - Quote key code in a fenced block with its language and say where it is (path:line).
-- End with one short sentence offering a useful next step.
+- End when the question is answered.
 - Reply with the markdown answer only: no preamble, no remarks about the draft.`
 
 var reFormatted = regexp.MustCompile("(?m)^(#{1,4} |```|\\s*[-*] |\\s*\\d+\\. )")
@@ -38,7 +38,7 @@ func wellFormatted(msg string) bool {
 // present returns msg rewritten as formatted markdown, or msg itself if
 // it is already formatted or the rewrite fails or loses content.
 func (a *Agent) present(ctx context.Context, msg string, events chan<- Event) string {
-	if strings.TrimSpace(msg) == "" || wellFormatted(msg) {
+	if a.mode == modeGeneral || a.specialistModel(a.Config.ReviewModel) != "" || strings.TrimSpace(msg) == "" || wellFormatted(msg) {
 		return msg
 	}
 	events <- EvStatus{Text: "writer formatting the answer"}

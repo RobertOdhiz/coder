@@ -49,6 +49,9 @@ func fakeOllama(t *testing.T, script []string, reviews ...string) (*ollama.Clien
 			}
 			wi++
 		} else if strings.Contains(string(req.Format), `"answers_question"`) { // checker call
+			if req.Model == "independent-reviewer" {
+				reqs = append(reqs, req)
+			}
 			reply = `{"answers_question":true,"unsupported":"","ok":true}`
 			if ci < len(checks) {
 				reply = checks[ci]
@@ -238,6 +241,7 @@ func TestExplorerBriefAndReadOnly(t *testing.T) {
 		`{"thought":"done","tool":"finish","message":"nobody"}`, // nested explorer
 		`{"thought":"done","tool":"finish","message":"answered: math.go:3"}`,
 	}, config.Default())
+	a.Config.ExplorerModel = "research-model"
 	os.WriteFile(filepath.Join(a.WS.Root, "math.go"), []byte("package m\n\nfunc Add(a, b int) int { return a + b }\n"), 0o644)
 	for i := 0; i < 13; i++ { // too many files to attach whole, so the explorer runs
 		os.WriteFile(filepath.Join(a.WS.Root, fmt.Sprintf("n%02d.txt", i)), []byte("x\n"), 0o644)
@@ -249,6 +253,9 @@ func TestExplorerBriefAndReadOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(a.WS.Root, "evil.txt")); err == nil {
 		t.Fatal("explorer must not write files")
+	}
+	if (*reqs)[0].Model != "research-model" || (*reqs)[3].Model != a.Model || (*reqs)[4].Model != "research-model" {
+		t.Fatalf("explorer and coder models were not routed independently")
 	}
 	// Explorer requests must only offer read-only tools.
 	if s := string((*reqs)[0].Format); strings.Contains(s, "write_file") || !strings.Contains(s, "search") {
@@ -558,7 +565,7 @@ func TestInstallNeedsApproval(t *testing.T) {
 func TestRepeatRefused(t *testing.T) {
 	run := `{"thought":"r","tool":"run_command","command":"ls"}`
 	a, reqs := newAgent(t, []string{run, run, run, `{"thought":"f","tool":"finish","message":"listed"}`}, config.Default())
-	drain(a, "list files", Allow)
+	drain(a, "run ls to list files", Allow)
 	if !strings.Contains(fmt.Sprint(*reqs), "it was not run again") {
 		t.Fatal("third identical call should be refused")
 	}
@@ -591,7 +598,7 @@ func TestCycleDetected(t *testing.T) {
 	plan := `{"thought":"p","tool":"update_plan","content":"- [x] a"}`
 	run := `{"thought":"r","tool":"run_command","command":"ls"}`
 	a, reqs := newAgent(t, []string{plan, run, plan, run, plan, run, `{"thought":"f","tool":"finish","message":"listed"}`}, config.Default())
-	drain(a, "list files", Allow)
+	drain(a, "run ls to list files", Allow)
 	if !strings.Contains(fmt.Sprint(*reqs), "repeated the same 2 steps") {
 		t.Fatal("expected cycle warning")
 	}
@@ -989,6 +996,12 @@ func TestClassify(t *testing.T) {
 		"what does cart.py do?":                             modeQuestion,
 		"is there a bug in this code?":                      modeQuestion,
 		"explain @shop/cart.py":                             modeQuestion,
+		"can you explain what cart.py updates?":             modeQuestion,
+		"please show how cart.py creates the total":         modeQuestion,
+		"I want to know why cart.py changes the total":      modeQuestion,
+		"review cart.py":                                    modeQuestion,
+		"can you help me fix cart.py?":                      modeChange,
+		"can you please update cart.py?":                    modeChange,
 		"fix cart_total":                                    modeChange,
 		"can you add a discount to cart_total?":             modeChange,
 		"please write tests for the cart":                   modeChange,
@@ -1111,5 +1124,41 @@ func TestQuestionReadingBudget(t *testing.T) {
 	}
 	if forced == 0 || forced > 7 {
 		t.Fatalf("budget not enforced (forced at request %d of %d)", forced, len(*reqs))
+	}
+}
+
+func TestProjectQuestionCanClarifyWithoutEditing(t *testing.T) {
+	cfg := config.Default()
+	cfg.NoReview = true
+	a, _ := newAgent(t, []string{
+		`{"thought":"two limits","tool":"ask_user","message":"Which retry limit do you mean?"}`,
+		`{"thought":"answer","tool":"finish","message":"The upload retry limit is 3 (settings.py:2)."}`,
+	}, cfg)
+	a.WS.WriteFile("settings.py", []byte("download_retries = 5\nupload_retries = 3\n"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	events := make(chan Event, 16)
+	go a.Run(ctx, "what is the retry limit in settings.py?", nil, events)
+	asked := false
+	for {
+		select {
+		case event := <-events:
+			switch e := event.(type) {
+			case EvQuestion:
+				asked = true
+				if e.Automatic {
+					t.Error("a task clarification must be answered by the user")
+				}
+				e.Reply <- "The upload retry limit."
+			case EvDone:
+				if !asked || e.Err != nil || !strings.Contains(e.Summary, "upload retry limit is 3") || a.changeCount != 0 {
+					t.Fatalf("asked=%v, changes=%d, done=%+v", asked, a.changeCount, e)
+				}
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
 	}
 }

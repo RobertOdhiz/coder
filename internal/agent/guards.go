@@ -226,9 +226,10 @@ const (
 )
 
 var (
-	rePolite      = regexp.MustCompile(`(?i)^(please\s+)?(can|could|would|will)\s+you\b|^please\b`)
-	reWh          = regexp.MustCompile(`(?i)^(what|why|how|where|when|which|who|whose|explain|describe|tell me|show me|summari[sz]e|is|are|does|do|did|should|would|can i|could i|what's|whats)\b`)
-	reProjectRef  = regexp.MustCompile(`(?i)\b(this|our|my|the) (project|code|codebase|repo|repository|app|application|module|package|file|folder|function|class|test|tests|service|api|script)s?\b|\bhere\b|\bin (this|the) (project|repo|code)`)
+	rePolite      = regexp.MustCompile(`(?i)^(?:(?:please\s+)?(?:can|could|would|will)\s+you\s+)?(?:please\s+)?`)
+	reWh          = regexp.MustCompile(`(?i)^(what|why|how|where|when|which|who|whose|explain|describe|tell me|show|list|review|summari[sz]e|is|are|does|do|did|should|would|can i|could i|what's|whats|i (?:want|would like) to (?:know|understand))\b`)
+	reChangeLead  = regexp.MustCompile(`(?i)^(?:(?:now|then|also|please|help me|i want you to)\s+)*(?:fix|add|rename|write|create|implement|change|update|remove|delete|refactor|replace|move|convert|run|execute)\b`)
+	reProjectRef  = regexp.MustCompile(`(?i)\b(this|our|my|the) (project|code|codebase|repo|repository|app|application|module|package|file|folder|function|class|test|tests|service|api|script)s?\b|\bhere\b|\bin (this|the) (project|repo|code)|^(?:please\s+)?list (?:the )?(?:files|directories)\b`)
 	reRunWords    = regexp.MustCompile(`(?i)\b(run|running|execute|test|tests|build|compile|benchmark|pass|passing|fail|failing)\b`)
 	reFileishWord = regexp.MustCompile(`[\w-]+\.[a-z]{1,5}\b`)
 )
@@ -238,21 +239,15 @@ var (
 // a question that names nothing in the project is general.
 func (a *Agent) classify(task string) taskMode {
 	t := strings.TrimSpace(task)
-	change := reNeedsChange.MatchString(t)
-	question := readOnlyTask(t)
-	switch {
-	case question:
-	case rePolite.MatchString(t):
-		question = !change
-	case reWh.MatchString(t):
-		question = true
-	case change:
-		question = false
-	default:
-		question = strings.HasSuffix(t, "?")
-	}
-	if !question {
-		return modeChange
+	request := strings.TrimSpace(rePolite.ReplaceAllString(t, ""))
+	if !readOnlyTask(t) {
+		switch {
+		case reChangeLead.MatchString(request):
+			return modeChange
+		case reWh.MatchString(request), strings.HasSuffix(t, "?"):
+		default:
+			return modeChange
+		}
 	}
 	if a.refersToProject(t) {
 		return modeQuestion
@@ -297,7 +292,7 @@ func modeTools(m taskMode, task string, all []string) []string {
 	case modeGeneral:
 		return []string{ToolFinish}
 	case modeQuestion:
-		tools := []string{ToolFind, ToolSearch, ToolRead, ToolList}
+		tools := []string{ToolFind, ToolSearch, ToolRead, ToolList, ToolAsk}
 		if reRunWords.MatchString(task) {
 			tools = append(tools, ToolRun, ToolCheckJob)
 		}

@@ -19,9 +19,11 @@ const Dir = ".coder"
 
 // Config is stored in <project>/.coder/config.toml.
 type Config struct {
-	Model     string `toml:"model"`
-	KeepAlive string `toml:"keep_alive"` // how long Ollama keeps the model loaded when idle
-	MaxSteps  int    `toml:"max_steps"`  // tool steps per task before stopping
+	Model         string `toml:"model"`
+	ExplorerModel string `toml:"explorer_model"` // optional read-only research model
+	ReviewModel   string `toml:"review_model"`   // optional answer checker and diff reviewer model
+	KeepAlive     string `toml:"keep_alive"`     // how long Ollama keeps the model loaded when idle
+	MaxSteps      int    `toml:"max_steps"`      // tool steps per task before stopping
 	// NumCtx overrides the automatically planned context size (0 = auto).
 	NumCtx int `toml:"num_ctx"`
 	// NoReview skips the reviewer agent (faster, less reliable).

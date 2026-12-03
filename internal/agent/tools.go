@@ -75,12 +75,12 @@ func (a *Agent) execute(ctx context.Context, r *role, act Action, events chan<- 
 		if err := need("message", act.Message); err != nil {
 			return "", err
 		}
-		q := strings.TrimSpace(act.Message)
+		q := strings.ToLower(strings.TrimRight(strings.Join(strings.Fields(act.Message), " "), "?.!"))
 		if a.asked[q] {
 			return "", errors.New("you already asked this question; use the answer you got or decide yourself")
 		}
 		if len(a.asked) >= maxQuestions {
-			return "", errors.New("question limit reached for this task; make the safest reasonable choice and mention it in your summary")
+			return "", errors.New("question limit reached; continue independent work and report any unresolved choice")
 		}
 		a.asked[q] = true
 		reply := make(chan string, 1)
@@ -88,7 +88,8 @@ func (a *Agent) execute(ctx context.Context, r *role, act Action, events chan<- 
 		select {
 		case ans := <-reply:
 			if strings.TrimSpace(ans) == "" {
-				return "The user did not answer. Proceed with the safest reasonable choice and state your assumption in the summary.", nil
+				a.unansweredQuestion = true
+				return "No answer was provided. Continue only work that does not depend on this decision. Report what remains unresolved.", nil
 			}
 			return "The user answered: " + ans, nil
 		case <-ctx.Done():

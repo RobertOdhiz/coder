@@ -62,10 +62,11 @@ type EvPlan struct{ Items []PlanItem }
 // EvQuestion asks the user something. The UI must send exactly one answer
 // on Reply ("" means the user declined).
 type EvQuestion struct {
-	Text    string
-	Options []Option // choices to pick from; empty means a free-text answer
-	Multi   bool     // several options may be chosen
-	Reply   chan<- string
+	Text      string
+	Options   []Option // choices to pick from; empty means a free-text answer
+	Multi     bool     // several options may be chosen
+	Automatic bool     // headless runs can choose the recommended option
+	Reply     chan<- string
 }
 
 // EvSuggest asks the user to run a command themselves, in their own

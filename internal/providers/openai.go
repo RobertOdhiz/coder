@@ -77,7 +77,11 @@ func (c *OpenAI) Chat(ctx context.Context, req ollama.ChatRequest, onToken func(
 			return res.ChatResult, unavailable(c.Name, status, msg, res.retryAfter, err)
 		}
 		switch {
-		case status == http.StatusBadRequest && adjust(&q, msg):
+		case status == http.StatusBadRequest && adjust(&q, msg),
+			status == http.StatusOK && res.Content == "" && body["response_format"] != nil && strings.Contains(strings.ToLower(msg), "failed to validate json"):
+			if status == http.StatusOK {
+				q.noJSONMode = true
+			}
 			c.mu.Lock()
 			c.quirks[req.Model] = q
 			c.mu.Unlock()
@@ -135,6 +139,7 @@ func (c *OpenAI) stream(ctx context.Context, body map[string]any, onToken func(s
 		return res, resp.StatusCode, msg, fmt.Errorf("%s: %s", c.Name, describeStatus(resp.StatusCode, msg))
 	}
 	var sb strings.Builder
+	var streamError string
 	err = readSSE(resp.Body, func(data []byte) error {
 		var ch struct {
 			Choices []struct {
@@ -154,7 +159,8 @@ func (c *OpenAI) stream(ctx context.Context, body map[string]any, onToken func(s
 			return fmt.Errorf("%s: bad stream chunk: %w", c.Name, err)
 		}
 		if ch.Error != nil {
-			return fmt.Errorf("%s: %s", c.Name, ch.Error.Message)
+			streamError = ch.Error.Message
+			return fmt.Errorf("%s: %s", c.Name, streamError)
 		}
 		for _, choice := range ch.Choices {
 			if t := choice.Delta.Content; t != "" {
@@ -175,7 +181,7 @@ func (c *OpenAI) stream(ctx context.Context, body map[string]any, onToken func(s
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	return res, resp.StatusCode, "", err
+	return res, resp.StatusCode, streamError, err
 }
 
 type usage struct {

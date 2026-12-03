@@ -235,7 +235,12 @@ type answerCheck struct {
 // checkAnswer returns what is wrong with an answer to a question, or ""
 // if it holds up. A checker failure never blocks the answer.
 func (a *Agent) checkAnswer(ctx context.Context, answer string, events chan<- Event) string {
-	events <- EvStatus{Text: "checker verifying the answer"}
+	model := a.specialistModel(a.Config.ReviewModel)
+	status := "checker verifying the answer"
+	if model != "" {
+		status += " with " + model
+	}
+	events <- EvStatus{Text: status}
 	var probs []string
 	probs = append(probs, a.citationProblems(answer)...)
 
@@ -252,11 +257,11 @@ func (a *Agent) checkAnswer(ctx context.Context, answer string, events chan<- Ev
 	} else {
 		sb.WriteString("FILES READ: (none)\n")
 	}
-	res, err := a.chat(ctx, ollama.ChatRequest{
+	res, err := a.chatWithModel(ctx, model, ollama.ChatRequest{
 		Model: a.Model,
 		Messages: []ollama.Message{
 			{Role: "system", Content: checkPrompt},
-			{Role: "user", Content: truncate(sb.String(), a.outputCap(24*1024)*2)},
+			{Role: "user", Content: truncate(sb.String(), min(a.outputCap(24*1024), max(1, a.specialistContext(model)))*2)},
 		},
 		Format:    checkSchema,
 		KeepAlive: a.Config.KeepAlive,
@@ -277,6 +282,9 @@ func (a *Agent) checkAnswer(ctx context.Context, answer string, events chan<- Ev
 		}
 	}
 	summary := "answer checked"
+	if err != nil {
+		summary = "model check unavailable"
+	}
 	if len(probs) > 0 {
 		summary = "answer has problems: " + oneLine(probs[0], 70)
 	}

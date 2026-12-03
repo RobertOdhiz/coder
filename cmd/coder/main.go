@@ -156,7 +156,7 @@ Environment:
 	}
 
 	m := tui.New(tui.Options{
-		WS: ws, Client: client, LLM: router, IsRemote: router.IsRemote, Alternatives: alternatives(router, models, cfg), Config: cfg, HasConfig: hasCfg, Models: models,
+		WS: ws, Client: client, LLM: router, IsRemote: router.IsRemote, Alternatives: alternatives(router, models, cfg), ChooseSpecialist: specialistChooser(router, models), Config: cfg, HasConfig: hasCfg, Models: models,
 		Trusted: config.IsTrusted(ws.Root), Version: version, Resume: resume, AutoApprove: *yes,
 	})
 	// Mouse: click a step to expand it, wheel to scroll. Text can still be

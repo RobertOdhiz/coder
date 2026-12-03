@@ -29,12 +29,13 @@ type Options struct {
 	LLM      ollama.Chatter // what the agent talks to; nil = Client
 	IsRemote func(model string) bool
 	// Alternatives lists models to offer when the current one is unavailable.
-	Alternatives func(current string) []agent.Alternative
-	Config       config.Config
-	HasConfig    bool
-	Models       []ollama.Model
-	Trusted      bool
-	Version      string
+	Alternatives     func(current string) []agent.Alternative
+	ChooseSpecialist func(current string) agent.Specialist
+	Config           config.Config
+	HasConfig        bool
+	Models           []ollama.Model
+	Trusted          bool
+	Version          string
 	// Resume is the state of the latest session if it has an unfinished task.
 	Resume *journal.State
 	// AutoApprove overrides config approvals (--yes).
@@ -94,9 +95,10 @@ type (
 
 // Model is the root Bubble Tea model.
 type Model struct {
-	opt    Options
-	screen screen
-	prog   *tea.Program
+	opt        Options
+	screen     screen
+	prog       *tea.Program
+	selectText bool
 
 	width, height int
 
@@ -306,8 +308,8 @@ func (m *Model) startSession(resume *journal.State) tea.Cmd {
 		llm = m.opt.LLM
 	}
 	m.ag = &agent.Agent{
-		Alternatives: m.opt.Alternatives,
-		Client:       llm, WS: m.opt.WS, Journal: m.sess, Config: cfg,
+		Alternatives: m.opt.Alternatives, ChooseSpecialist: m.opt.ChooseSpecialist,
+		Client: llm, WS: m.opt.WS, Journal: m.sess, Config: cfg,
 		Model: cfg.Model, NumCtx: m.budget.NumCtx, Threads: m.budget.NumThread,
 	}
 	m.files = m.opt.WS.Files(5000)
@@ -506,7 +508,7 @@ func (m *Model) handleAgent(ev agent.Event) tea.Cmd {
 		}
 		// Show the outcome on the step's own line when possible.
 		if st := m.lastStep(e.Role, e.Tool, ""); st != nil {
-			st.detail = strings.TrimSpace(st.detail + "\n" + e.Output)
+			st.detail = strings.Trim(st.detail+"\n"+e.Output, "\n")
 			switch {
 			case e.Err != nil:
 				st.result, st.resultBad = firstLine(e.Err.Error()), true

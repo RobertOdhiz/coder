@@ -30,7 +30,12 @@ type review struct {
 
 // review asks the reviewer role whether the task is really done.
 func (a *Agent) review(ctx context.Context, summary string, events chan<- Event) (review, error) {
-	events <- EvStatus{Text: "reviewer checking"}
+	model := a.specialistModel(a.Config.ReviewModel)
+	status := "reviewer checking"
+	if model != "" {
+		status += " with " + model
+	}
+	events <- EvStatus{Text: status}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "TASK:\n%s\n\nCODER'S SUMMARY:\n%s\n", a.task, summary)
 	if len(a.plan) > 0 {
@@ -64,11 +69,11 @@ func (a *Agent) review(ctx context.Context, summary string, events chan<- Event)
 		sb.WriteString("\nLAST COMMAND: (none was run)\n")
 	}
 
-	res, err := a.chat(ctx, ollama.ChatRequest{
+	res, err := a.chatWithModel(ctx, model, ollama.ChatRequest{
 		Model: a.Model,
 		Messages: []ollama.Message{
 			{Role: "system", Content: reviewPrompt},
-			{Role: "user", Content: truncate(sb.String(), a.outputCap(24*1024)*2)},
+			{Role: "user", Content: truncate(sb.String(), min(a.outputCap(24*1024), max(1, a.specialistContext(model)))*2)},
 		},
 		Format:    reviewSchema,
 		KeepAlive: a.Config.KeepAlive,

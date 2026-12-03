@@ -254,3 +254,21 @@ func TestWheelScrollsTranscript(t *testing.T) {
 		t.Fatalf("scrolled up should show an indicator, got %q", m.viewLive())
 	}
 }
+
+func TestHighlightNumberedSource(t *testing.T) {
+	const source = "   1| def shipping(total):\n   2|     return total >= 50\n   3| "
+	out, ok := highlightSource("cart.py", source)
+	if !ok || stripANSI(out) != source {
+		t.Fatalf("highlightSource returned %q, ok=%t", out, ok)
+	}
+}
+
+func TestToggleTextSelection(t *testing.T) {
+	m := &Model{screen: scrMain}
+	if cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyF2}); cmd == nil || !m.selectText {
+		t.Fatal("F2 should enable native terminal selection")
+	}
+	if cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyF2}); cmd == nil || m.selectText {
+		t.Fatal("F2 should restore mouse controls")
+	}
+}

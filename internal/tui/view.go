@@ -237,10 +237,17 @@ func (m *Model) toggleLabel(on bool, what string) string {
 	return "show " + what
 }
 
+func (m *Model) selectionHint() string {
+	if m.selectText {
+		return "restore mouse controls"
+	}
+	return "select text"
+}
+
 func (m *Model) viewShortcuts() string {
 	// Shortcuts come first; counters only take whatever room is left.
 	left := " "
-	for _, h := range m.hints() {
+	for _, h := range append([]hint{{"f2", m.selectionHint()}}, m.hints()...) {
 		label := sDim.Render(h.label)
 		if (h.key == "ctrl+t" && m.showThinking) || (h.key == "ctrl+o" && m.verbose) {
 			label = sAccent.Render(h.label + " ✓") // toggled on
@@ -480,7 +487,7 @@ func (m *Model) renderStep(i int, it item, w int) string {
 	if it.change != nil && it.change.Diff != "" {
 		out += "\n" + m.gutter(diffPreview(strings.ReplaceAll(it.change.Diff, "\t", "    "), 14), nil, w)
 	} else if strings.TrimSpace(it.detail) != "" {
-		out += "\n" + m.gutter(clipLines(wrapText(it.detail, w-colBody-2), 12), &sDim, w)
+		out += "\n" + m.gutter(clipLines(renderStepOutput(it, w-colBody-2), 12), nil, w)
 	}
 	return out
 }
@@ -503,9 +510,7 @@ func (m *Model) expandedBody(it item, w int) string {
 	case it.change != nil && it.change.Diff != "":
 		parts = append(parts, colorLines(clipLines(strings.ReplaceAll(it.change.Diff, "\t", "    "), maxLines), colorDiffLine))
 	case strings.TrimSpace(it.detail) != "":
-		// Word-wrap prose; long unbroken tokens still break.
-		body := lipgloss.NewStyle().Width(inner).Render(strings.ReplaceAll(strings.TrimRight(it.detail, "\n"), "\t", "    "))
-		parts = append(parts, sText.Render(clipLines(body, maxLines)))
+		parts = append(parts, clipLines(renderStepOutput(it, inner), maxLines))
 	case len(parts) == 0:
 		parts = append(parts, sDim.Render("(no output)"))
 	}
@@ -839,7 +844,8 @@ func (m *Model) viewDiff() string {
 	head := spread(left, sDim.Render(fmt.Sprintf("file %d of %d · all changes this session ", m.diffIdx+1, len(m.fileChanges))), m.width)
 	foot := " " + sKey.Render("↑↓") + " " + sDim.Render("scroll") + sFaint.Render("  ·  ") +
 		sKey.Render("←→") + " " + sDim.Render("previous/next file") + sFaint.Render("  ·  ") +
-		sKey.Render("esc") + " " + sDim.Render("close")
+		sKey.Render("esc") + " " + sDim.Render("close") + sFaint.Render("  ·  ") +
+		sKey.Render("f2") + " " + sDim.Render(m.selectionHint())
 	return lipgloss.JoinVertical(lipgloss.Left, head, rule(m.width), m.diffView.View(), rule(m.width), foot)
 }
 
@@ -855,6 +861,7 @@ func (m *Model) viewHelp() string {
 		{"ctrl+t", "show or hide the agents' thinking"},
 		{"ctrl+o", "show or hide details for every step"},
 		{"click", "a step to expand it: full command, output, diff"},
+		{"f2", "toggle terminal text selection"},
 		{"tab", "browse steps (↑↓, enter expands), then changed files"},
 		{"ctrl+b", "show or hide the side panel"},
 		{"ctrl+d", "diff of the selected or last change"},
@@ -873,7 +880,7 @@ func (m *Model) viewHelp() string {
 	for _, c := range commands {
 		sb.WriteString(pad(sKey.Render(c.name), 12) + sText.Render(c.desc) + "\n")
 	}
-	sb.WriteString("\n" + sDim.Render("To select text with the mouse, hold Option (macOS) or Shift while dragging.") + "\n")
+	sb.WriteString("\n" + sDim.Render("Press F2, then drag to select and copy with your terminal.") + "\n")
 	sb.WriteString(sDim.Render("any key closes this"))
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cAccent).Padding(1, 3).Render(sb.String())
 }

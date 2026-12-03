@@ -97,7 +97,7 @@ The badge, spinner and input border share one colour per state, so you can tell 
 
 ### Seeing how it thinks, and what changed
 
-Every step is one row. Click a row (or `tab` into the transcript, `↑↓`, `enter`) to expand it: the full command and its complete output, the whole diff of an edit, what a search found, and the reasoning behind the step. Click again to collapse it. `ctrl+t` shows the reasoning for every step, `ctrl+o` expands every row, and `ctrl+d` opens the full diff of a file: all of this session's changes to it against the original. To select text with the mouse, hold Option (macOS) or Shift while dragging.
+Every step is one row. Click a row (or `tab` into the transcript, `↑↓`, `enter`) to expand it: the full command and its complete output, the whole diff of an edit, what a search found, and the reasoning behind the step. Click again to collapse it. `ctrl+t` shows the reasoning for every step, `ctrl+o` expands every row, and `ctrl+d` opens the full diff of a file: all of this session's changes to it against the original. Press `F2` to select and copy text with your terminal. Press it again to restore mouse scrolling and click-to-expand. Answers render Markdown headings, bold text, and fenced code. Expanded file reads show source syntax colours.
 
 ![Thinking and details shown](docs/images/details.png)
 
@@ -119,7 +119,7 @@ coder answers in the way the request needs:
 
 If you say not to change anything ("don't change any files", "read-only", "just explain"), coder enforces it: editing tools are removed and commands need your approval.
 
-When a change needs a decision only you can make, coder asks with options: its recommendation first, a reason for each, single or multiple choice, and a row to type your own answer. You review the answer before it is sent. It is meant for real decisions, so it asks at most three times per task.
+When a change needs a decision only you can make, coder asks with options: its recommendation first, a reason for each, single or multiple choice, and a row to type your own answer. You review the answer before it is sent. Coder asks when the task and code leave a choice that materially changes the result. It handles routine decisions using existing project conventions and asks at most three times per task.
 
 ### The final report
 
@@ -154,6 +154,7 @@ Edits are applied straight away (and can be undone). Deleting files and running 
 | `!command` | Run a command yourself; coder sees its output |
 | `@` / `/` | Complete a file path / a command |
 | `esc` | Stop the running task |
+| `f2` | Toggle terminal text selection |
 | `ctrl+t` | Show or hide thinking |
 | `ctrl+o` | Show or hide details |
 | `ctrl+d` | Diff of the selected or last changed file |
@@ -300,6 +301,8 @@ Please report security problems privately through GitHub's [security advisories]
 
 ```toml
 model = "qwen2.5-coder:7b"
+# explorer_model = "qwen2.5-coder:7b"          # override automatic research model
+# review_model = "groq/openai/gpt-oss-120b"   # override automatic answer checker and diff reviewer
 keep_alive = "5m"       # how long Ollama keeps the model loaded when idle
 max_steps = 40          # tool steps per task
 num_ctx = 0             # context size; 0 picks one from free memory
@@ -313,6 +316,8 @@ edits = true            # apply edits without asking
 deletes = false
 commands = false
 ```
+
+Use IDs from `coder -models` for the optional roles. The explorer gives the main model relevant paths and evidence. The review model checks answers against source and changes against their diffs and test output. The main model handles edits and incorporates feedback. When a role is unset, coder looks for a separate chat model on the local Ollama server that fits available memory. If the main model is hosted and a local candidate is unavailable, coder can use a smaller listed variant from the same model family or the same provider’s listed default. Otherwise the main model handles the role. Use `"main"` for either role to keep it on the main model. Coder only uses a second hosted provider for a specialist when you explicitly configure it. A hosted specialist receives the source or diff it needs for that role. Project questions skip the explorer, and exploration for changes has a 20-second limit.
 
 Other files in `.coder/`: `memory.md` keeps short notes on past tasks for later sessions, `index.json` is the symbol index, `sessions/` holds the journals of the last 10 sessions, and `jobs/` the output and progress of recent commands. All but the config are git-ignored.
 

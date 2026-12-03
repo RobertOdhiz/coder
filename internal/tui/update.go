@@ -116,6 +116,13 @@ func (m *Model) handleKey(k tea.KeyMsg) tea.Cmd {
 
 	// ---- main screen ----
 	key := k.String()
+	if key == "f2" {
+		m.selectText = !m.selectText
+		if m.selectText {
+			return tea.DisableMouse
+		}
+		return tea.EnableMouseCellMotion
+	}
 
 	if key != "ctrl+c" {
 		m.quitArmed = false
@@ -457,6 +464,9 @@ func (m *Model) scrollToSel() {
 // handleMouse: the wheel scrolls the transcript; a click on a row
 // expands or collapses it; a click on a changed file opens its diff.
 func (m *Model) handleMouse(e tea.MouseMsg) tea.Cmd {
+	if m.selectText {
+		return nil
+	}
 	if m.screen != scrMain || m.diffOpen {
 		if m.diffOpen && (e.Button == tea.MouseButtonWheelUp || e.Button == tea.MouseButtonWheelDown) {
 			var cmd tea.Cmd

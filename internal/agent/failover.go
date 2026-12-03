@@ -25,6 +25,48 @@ const (
 	maxFailovers = 6 // questions per model call before giving up
 )
 
+// Specialist is an automatically selected model and its runtime budget.
+type Specialist struct {
+	Model   string
+	NumCtx  int
+	Threads int
+}
+
+func (a *Agent) specialistModel(configured string) string {
+	switch configured {
+	case "main":
+		return ""
+	case "":
+		if a.specialist.Model != a.Model {
+			return a.specialist.Model
+		}
+		return ""
+	default:
+		return configured
+	}
+}
+
+func (a *Agent) specialistContext(model string) int {
+	if model != "" && model == a.specialist.Model && a.specialist.NumCtx > 0 {
+		return min(a.NumCtx, a.specialist.NumCtx)
+	}
+	return a.NumCtx
+}
+
+// chatWithModel uses a configured specialist without changing the main
+// model or sending this role's evidence to a fallback provider.
+func (a *Agent) chatWithModel(ctx context.Context, model string, req ollama.ChatRequest, onToken func(string), events chan<- Event) (ollama.ChatResult, error) {
+	if model == "" {
+		return a.chat(ctx, req, onToken, events)
+	}
+	req.Model = model
+	req.Options.NumCtx = a.specialistContext(model)
+	if model == a.specialist.Model && a.specialist.Threads > 0 {
+		req.Options.NumThread = a.specialist.Threads
+	}
+	return a.Client.Chat(ctx, req, onToken)
+}
+
 // chat runs one model call. If the model is unavailable it asks the user
 // whether to wait, switch to another provider or fall back to a local
 // model, and tries again. Headless runs take the recommended choice.
@@ -108,7 +150,7 @@ func (a *Agent) failover(ctx context.Context, ue *ollama.UnavailableError, faile
 	}
 	reply := make(chan string, 1)
 	select {
-	case events <- EvQuestion{Text: text, Options: opts, Reply: reply}:
+	case events <- EvQuestion{Text: text, Options: opts, Reply: reply, Automatic: true}:
 	case <-ctx.Done():
 		return false
 	}
@@ -138,6 +180,9 @@ func (a *Agent) failover(ctx context.Context, ue *ollama.UnavailableError, faile
 			}
 		}
 		a.Model, a.Config.Model = c.alt.Model, c.alt.Model
+		if a.ChooseSpecialist != nil {
+			a.specialist = a.ChooseSpecialist(a.Model)
+		}
 		if c.alt.NumCtx > 0 {
 			a.NumCtx = c.alt.NumCtx
 		}

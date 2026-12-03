@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -38,6 +40,19 @@ func New() *Client {
 	return &Client{Base: strings.TrimRight(base, "/"), HTTP: &http.Client{}}
 }
 
+// IsLoopback identifies an Ollama server on this computer.
+func (c *Client) IsLoopback() bool {
+	if c == nil {
+		return false
+	}
+	u, err := url.Parse(c.Base)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+}
+
 // Model is an installed model as reported by /api/tags.
 type Model struct {
 	Name    string `json:"name"`
@@ -47,6 +62,21 @@ type Model struct {
 		ParameterSize     string `json:"parameter_size"`
 		QuantizationLevel string `json:"quantization_level"`
 	} `json:"details"`
+}
+
+// IsLocalChat excludes known cloud aliases and special-purpose models
+// when choosing a local model automatically.
+func (m Model) IsLocalChat() bool {
+	name := strings.ToLower(m.Name + " " + m.Details.Family)
+	if m.Size == 0 {
+		return false
+	}
+	for _, word := range []string{":cloud", "-cloud", "embed", "guard", "rerank", "whisper"} {
+		if strings.Contains(name, word) {
+			return false
+		}
+	}
+	return true
 }
 
 // Models lists locally installed models.

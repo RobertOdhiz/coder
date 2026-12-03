@@ -75,20 +75,24 @@ func TestCheckerRejectsUnsupportedAnswer(t *testing.T) {
 		`{"thought":"r","tool":"read_file","path":"internal/cart/tax.go"}`,
 		"{\"thought\":\"d\",\"tool\":\"finish\",\"message\":\"Tax is computed by `Tax` in `internal/cart/tax.go:3`.\"}",
 	}, config.Default(), `{"answers_question":true,"unsupported":"cart.go does not add tax","ok":false}`)
+	a.Config.ReviewModel = "independent-reviewer"
 	bigProject(a)
 	evs := drain(a, "where is tax computed?", Allow)
 	d := evs[len(evs)-1].(EvDone)
 	if d.Err != nil || !strings.Contains(d.Summary, "tax.go:3") {
 		t.Fatalf("done = %+v", d)
 	}
-	var sawCheck bool
+	var sawCheck, sawIndependent bool
 	for _, r := range *reqs {
+		if r.Model == "independent-reviewer" && strings.Contains(string(r.Format), "answers_question") {
+			sawIndependent = true
+		}
 		if strings.Contains(fmt.Sprint(r.Messages), "CHECKER: your answer has problems") {
 			sawCheck = true
 		}
 	}
-	if !sawCheck {
-		t.Fatal("the checker's objection should reach the coder")
+	if !sawCheck || !sawIndependent {
+		t.Fatal("the independent checker should send its objection to the coder")
 	}
 }
 
