@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](go.mod)
 
-A coding assistant for the terminal that runs entirely on your machine, using local models through [Ollama](https://ollama.com). No API keys, and your code never leaves your computer.
+A coding assistant for the terminal that supports local models through [Ollama](https://ollama.com) and optional hosted providers. Local inference requires no API key.
 
 coder is built to get reliable work out of small models (7B–14B parameters) on an ordinary laptop. Instead of trusting what the model says it did, it checks: real syntax checks after every edit, the project's own tests before a task is accepted, and a reviewer that reads the actual diffs.
 
@@ -46,7 +46,7 @@ go install github.com/RobertOdhiz/coder/cmd/coder@latest
 
 The installers download the release for your platform, verify its signature and checksum (see [Security](#security)), and put `coder` in `~/.local/bin` (or `%LOCALAPPDATA%\Programs\coder` on Windows). Nothing is installed if verification fails. Later, `coder -update` installs new releases with the same checks.
 
-coder also needs [Ollama](https://ollama.com/download) and at least one model. A code model works best:
+For local inference, install [Ollama](https://ollama.com/download) and pull a code model:
 
 ```sh
 ollama pull qwen2.5-coder:7b
@@ -123,7 +123,7 @@ When a change needs a decision only you can make, coder asks with options: its r
 
 ### The final report
 
-Every change ends with a short report: what was done, what could not be done, what coder was unsure about, and what to do next. A **Checked** line, written by coder rather than the model, lists the tests that actually ran and passed and whether the reviewer approved, so "the tests pass" is never just a claim.
+Every change ends with a short report: what was done, what could not be done, what coder was unsure about, and any follow-up that remains. A **Checked** line, written by coder rather than the model, lists the tests that actually ran and passed and whether the reviewer approved, so "the tests pass" is never just a claim.
 
 ### Long commands run in the background
 
@@ -207,19 +207,23 @@ coder runs local Ollama models by default. It can also use hosted models from th
 | Anthropic (Claude) | `coder add anthropic` | `anthropic/claude-opus-5-5` |
 | Google Gemini | `coder add gemini` | `gemini/gemini-2.5-pro` |
 | OpenAI | `coder add openai` | `openai/gpt-5` |
+| Ollama Cloud | `coder add ollama-cloud` | `ollama-cloud/gemma4:31b` |
 | Groq | `coder add groq` | `groq/llama-3.3-70b-versatile` |
 
-`coder add` asks for an API key (the input is hidden), checks it by listing the provider's models, and saves it in your user config folder (`providers.json`, readable only by you). The provider's models then show up in `/model`, marked *hosted*. You can also pick one directly:
+`coder add` asks for an API key (the input is hidden), checks the connection, and saves it in your user config folder (`providers.json`, readable only by you). The provider's models then show up in `/model`, marked *hosted*. You can also pick one directly:
 
 ```sh
-coder add groq
-coder -model groq/llama-3.3-70b-versatile
+coder add ollama-cloud
+coder -models
+coder -model ollama-cloud/gemma4:31b
 ```
 
-- **Keys from the environment** work without `coder add`: `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `OPENAI_API_KEY`, `GROQ_API_KEY`. For Claude, pressing enter instead of pasting a key uses your `ant auth login` credentials.
+Ollama Cloud connects directly using an [Ollama API key](https://docs.ollama.com/cloud/api) and works without a local Ollama server. Setup sends a short test prompt to verify the key. Select an ID from `coder -models` if the example is unavailable.
+
+- **Keys from the environment** work without `coder add`: `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `OPENAI_API_KEY`, `GROQ_API_KEY`, `OLLAMA_API_KEY`. For Claude, pressing enter instead of pasting a key uses your `ant auth login` credentials.
 - `coder providers` lists what is connected, with masked keys. `coder remove groq` forgets a provider and its key.
 - **Privacy:** with a hosted model, your prompts and the project files coder reads are sent to that provider. Local models never leave your machine.
-- **When a provider is unavailable** (rate limited, out of quota, down, or rejecting its key), coder first retries on its own. If it still can't get through, it asks what to do: wait and try again, switch to a model from another provider you connected, or use a local Ollama model if you have one. A switch lasts for the session; your saved model is not changed. With `coder -p`, the recommended choice is taken automatically.
+- **When a provider is unavailable** (rate limited, out of quota, down, or rejecting its key), coder first retries transient errors. If it still can't get through, it asks what to do: wait and try again, switch to a model from another provider you connected, or use a local Ollama model if you have one. A switch lasts for the session; your saved model is not changed. With `coder -p`, the recommended choice is taken automatically.
 - Hosted models get a 32k context window by default (`num_ctx` in the config overrides it). They do not use your computer's memory, and Ollama does not need to be running.
 - Claude requests go through the official Anthropic SDK and Gemini through its native API. Groq and OpenAI use the OpenAI-compatible API. On Claude Fable 5.2/5.1, Opus 5.5/5 and Sonnet 5.5, a request Claude declines is passed to a fallback model automatically instead of failing the step.
 
@@ -253,7 +257,7 @@ A symbol index (`.coder/index.json`) lets both agents jump straight to a definit
 - Edits are applied straight away and can be undone with `ctrl+z`. Deletes and shell commands ask first, except build and test tools on the allow list. Installing packages always asks, even for allow-listed tools.
 - Commands run in a sandbox. They have no network access and cannot write outside the project, tool caches and temp folders; `.git` and `.coder` are read-only to them (macOS: `sandbox-exec`; Linux: `bubblewrap` if installed). On top of that, on every platform including Windows, coder snapshots the project's source and config files before a command and restores anything the command changed, deleted or created, so a test or build script cannot alter your code. Package installs you approve run outside the sandbox because they need the network.
 - Every step is written to a journal before it runs. If coder is closed or crashes in the middle of a task, it offers to resume next time.
-- Before each task coder reads free memory and sizes the model's context and CPU threads so it runs alongside your other apps. Only one model is ever loaded, and Ollama unloads it when idle.
+- Before each task coder reads free memory and sizes the model's context and CPU threads so it runs alongside your other apps. Only local model is loaded at a time, and Ollama unloads it when idle.
 
 ## Security
 
@@ -338,6 +342,7 @@ go build -o bin/coder ./cmd/coder
 
 | Package | Purpose |
 | --- | --- |
+| `internal/providers` | Hosted model discovery, authentication, and routing |
 | `internal/agent` | Agent roles, the tool loop, edit repairs and guards |
 | `internal/verify` | Syntax checks, build and test detection, hygiene checks, Go import fixes |
 | `internal/index` | The symbol index |

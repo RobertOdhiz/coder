@@ -169,10 +169,9 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 	citedRejected := false
 	rejectedAnswer := "" // the answer the evidence check sent back
 	answerChecked := false
-	nextAsked := false
 	jobsReminded := false
-	verifiedAt := -1 // changeCount when tests and review last passed
-	lookups := 0     // tool calls made while answering a question
+	testedAt, verifiedAt := -1, -1 // workspace revisions accepted by tests and review
+	lookups := 0                   // tool calls made while answering a question
 	planRejected := false
 	reviews := 0
 	gateRejects := 0
@@ -235,7 +234,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 			// about a syntax error or a failing test.
 			// Nothing changed since everything last passed: don't re-run.
 			verified := verifiedAt == a.changeCount
-			if r.name == coderRole.name && !verified && (a.changeCount > changesAtStart || a.preflightFailed) && gateRejects < maxGateRejects {
+			if r.name == coderRole.name && testedAt != a.changeCount && (a.changeCount > changesAtStart || a.preflightFailed) && gateRejects < maxGateRejects {
 				if bad := a.syntaxGate(); bad != "" {
 					gateRejects++
 					events <- EvStep{Role: "tester", Action: Action{Tool: ToolFinish}, Summary: "syntax error: " + oneLine(bad, 70)}
@@ -269,6 +268,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 				if ctx.Err() != nil {
 					return "", errors.New("interrupted")
 				}
+				testedAt = a.changeCount
 			}
 			// The reviewer checks real evidence (diffs, current files, last
 			// command output), not the coder's own claims.
@@ -329,12 +329,7 @@ func (a *Agent) loop(ctx context.Context, r *role, system ollama.Message, hist [
 					continue
 				}
 			}
-			if r.name == coderRole.name && a.mode == modeChange && emptyField(act.Next) && !nextAsked {
-				nextAsked = true
-				hist = append(hist, a.push(r, ollama.Message{Role: "user", Content: "Your report's \"next\" field is empty. Finish again with the same report, " +
-					"but give at least one concrete next step or suggestion for the user in \"next\" (e.g. a follow-up test, an edge case to handle, a refactor worth doing)."}, ""))
-				continue
-			}
+
 			if r.name == coderRole.name {
 				// A retry that only says what it would do next is worse
 				// than the answer it replaces.

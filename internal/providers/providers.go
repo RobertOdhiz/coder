@@ -18,7 +18,8 @@ import (
 const (
 	KindOpenAI    = "openai"    // OpenAI-compatible Chat Completions
 	KindAnthropic = "anthropic" // Claude Messages API (official SDK)
-	KindGemini    = "gemini"    // Gemini generateContent API
+	ollamaCloud   = "ollama-cloud"
+	KindGemini    = "gemini" // Gemini generateContent API
 )
 
 // Preset is a known provider.
@@ -64,6 +65,8 @@ var Presets = []Preset{
 		EnvKeys: []string{"OPENAI_API_KEY"}, KeyHelp: "https://platform.openai.com/api-keys", Example: "gpt-5", Stable: true},
 	{Name: "groq", Label: "Groq", Kind: KindOpenAI, BaseURL: "https://api.groq.com/openai/v1",
 		EnvKeys: []string{"GROQ_API_KEY"}, KeyHelp: "https://console.groq.com/keys", Example: "llama-3.3-70b-versatile", Stable: true},
+	{Name: ollamaCloud, Label: "Ollama Cloud", Kind: KindOpenAI, BaseURL: "https://ollama.com/v1",
+		EnvKeys: []string{"OLLAMA_API_KEY"}, KeyHelp: "https://ollama.com/settings/keys", Example: "gemma4:31b", Stable: true},
 	{Name: "openrouter", Label: "OpenRouter (many models, one key)", Kind: KindOpenAI, BaseURL: "https://openrouter.ai/api/v1",
 		EnvKeys: []string{"OPENROUTER_API_KEY"}, KeyHelp: "https://openrouter.ai/keys"},
 	{Name: "deepseek", Label: "DeepSeek", Kind: KindOpenAI, BaseURL: "https://api.deepseek.com/v1",

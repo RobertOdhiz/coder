@@ -29,6 +29,7 @@ const (
 // whether to wait, switch to another provider or fall back to a local
 // model, and tries again. Headless runs take the recommended choice.
 func (a *Agent) chat(ctx context.Context, req ollama.ChatRequest, onToken func(string), events chan<- Event) (ollama.ChatResult, error) {
+	failed := make(map[string]bool)
 	for tries := 0; ; tries++ {
 		req.Model = a.Model
 		req.Options.NumCtx, req.Options.NumThread = a.NumCtx, a.Threads
@@ -37,7 +38,8 @@ func (a *Agent) chat(ctx context.Context, req ollama.ChatRequest, onToken func(s
 		if err == nil || ctx.Err() != nil || !errors.As(err, &ue) || tries >= maxFailovers {
 			return res, err
 		}
-		if !a.failover(ctx, ue, events) {
+		failed[a.Model] = true
+		if !a.failover(ctx, ue, failed, events) {
 			return res, err
 		}
 	}
@@ -45,7 +47,7 @@ func (a *Agent) chat(ctx context.Context, req ollama.ChatRequest, onToken func(s
 
 // failover asks what to do about an unavailable model and does it. It
 // reports false if the user declined or there is nothing to offer.
-func (a *Agent) failover(ctx context.Context, ue *ollama.UnavailableError, events chan<- Event) bool {
+func (a *Agent) failover(ctx context.Context, ue *ollama.UnavailableError, failed map[string]bool, events chan<- Event) bool {
 	wait := ue.RetryAfter
 	if wait <= 0 {
 		wait = defaultWait
@@ -55,7 +57,11 @@ func (a *Agent) failover(ctx context.Context, ue *ollama.UnavailableError, event
 
 	var alts []Alternative
 	if a.Alternatives != nil {
-		alts = a.Alternatives(a.Model)
+		for _, alt := range a.Alternatives(a.Model) {
+			if !failed[alt.Model] {
+				alts = append(alts, alt)
+			}
+		}
 	}
 	if !canWait && len(alts) == 0 {
 		return false
@@ -79,7 +85,7 @@ func (a *Agent) failover(ctx context.Context, ue *ollama.UnavailableError, event
 		}
 		choices = append(choices, choice{opt: o, alt: alt})
 	}
-	if !choices[0].opt.Recommended && len(choices) > 1 {
+	if !choices[0].opt.Recommended {
 		i := 0
 		if choices[0].alt == nil {
 			i = 1

@@ -167,7 +167,7 @@ var coderRole = newRole(role{
   message = what you did and why, or for a question the answer based on what you found, quoting the key code and where it is (e.g. calc.py:2).
   not_done = anything you could not do, and why.
   unsure = anything you were unsure or confused about, or had to assume.
-  next = what should happen next, and at least one concrete suggestion (never "none").
+  next = a concrete follow-up when work remains, or "none".
   Write "none" for not_done or unsure when there is nothing to say.`,
 	report:  []string{"message", "not_done", "unsure", "next"},
 	tools:   []string{ToolPlan, ToolExplore, ToolFind, ToolList, ToolRead, ToolSearch, ToolWrite, ToolEdit, ToolDelete, ToolRun, ToolCheckJob, ToolAsk, ToolSuggest, ToolFinish},

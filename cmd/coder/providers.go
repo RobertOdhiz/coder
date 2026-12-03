@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -116,13 +117,32 @@ func addProvider(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Print("Checking the key… ")
+	fmt.Print("Checking the connection… ")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ids, err := c.Models(ctx)
 	if err != nil {
 		fmt.Println("failed")
-		return fmt.Errorf("the key did not work, nothing was saved: %w", err)
+		return fmt.Errorf("could not list the provider’s models; nothing was saved: %w", err)
+	}
+	if len(ids) == 0 {
+		fmt.Println("no usable models")
+		return errors.New("the provider returned no usable models; nothing was saved")
+	}
+	example := pre.Example
+	if !slices.Contains(ids, example) {
+		example = ids[0]
+	}
+	if pre.Name == "ollama-cloud" {
+		// The cloud catalog is public, so listing models cannot validate the key.
+		_, err := c.Chat(ctx, ollama.ChatRequest{
+			Model:    example,
+			Messages: []ollama.Message{{Role: "user", Content: "Reply with OK."}},
+		}, nil)
+		if err != nil {
+			fmt.Println("failed")
+			return fmt.Errorf("the Ollama Cloud connection could not be verified; nothing was saved: %w", err)
+		}
 	}
 	fmt.Printf("ok, %d models\n", len(ids))
 	if err := providers.Save(p); err != nil {
@@ -131,12 +151,10 @@ func addProvider(args []string) error {
 	file, _ := providers.File()
 	if key != "" {
 		fmt.Printf("Saved to %s (readable only by you).\n", file)
+	} else if envHint == "" {
+		fmt.Printf("Saved to %s; coder will use Anthropic SDK credentials.\n", file)
 	} else {
 		fmt.Printf("Saved to %s; the key is read from your environment each time.\n", file)
-	}
-	example := pre.Example
-	if example == "" && len(ids) > 0 {
-		example = ids[0]
 	}
 	fmt.Printf("\nUse it with /model in coder, or: coder -model %s/%s\n", pre.Name, example)
 	return nil
@@ -181,19 +199,28 @@ func connectModels(client *ollama.Client) (*providers.Router, []ollama.Model, er
 	if perr != nil {
 		errs = append(errs, perr)
 	}
-	local, lerr := client.Models(context.Background())
-	sort.Slice(local, func(i, j int) bool { return local[i].Name < local[j].Name })
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	type localResult struct {
+		models []ollama.Model
+		err    error
+	}
+	localDone := make(chan localResult, 1)
+	go func() {
+		models, err := client.Models(ctx)
+		localDone <- localResult{models, err}
+	}()
 	remote, rerrs := router.RemoteModels(ctx)
+	local := <-localDone
+	sort.Slice(local.models, func(i, j int) bool { return local.models[i].Name < local.models[j].Name })
 	errs = append(errs, rerrs...)
+	if local.err != nil && len(remote) == 0 {
+		return nil, nil, errors.Join(append(errs, local.err)...)
+	}
 	for _, e := range errs {
 		fmt.Fprintln(os.Stderr, "coder: warning:", e)
 	}
-	if lerr != nil && len(remote) == 0 {
-		return nil, nil, lerr
-	}
-	return router, append(local, remote...), nil
+	return router, append(local.models, remote...), nil
 }
 
 // alternatives returns what to offer when a model is unavailable: one

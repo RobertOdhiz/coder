@@ -133,3 +133,40 @@ func TestAgentOverClaude(t *testing.T) {
 	r.Add("anthropic", providers.NewAnthropic("k", option.WithBaseURL(srv.URL)))
 	checkDone(t, runAgent(t, r, "anthropic/claude-opus-5-5"))
 }
+
+func TestAgentOverOllamaCloud(t *testing.T) {
+	s := &script{steps: steps}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Error("missing cloud credentials")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"gemma4:31b"},{"name":"nomic-embed-text"}]}`)
+		case "/v1/chat/completions":
+			body := prompt(r)
+			if !strings.Contains(body, `"model":"gemma4:31b"`) || strings.Contains(body, `"response_format":`) {
+				t.Errorf("unexpected chat request: %s", body)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\ndata: [DONE]\n\n", jsonString(s.reply(body)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	router, errs := providers.NewRouter(nil, []providers.Provider{{
+		Name: "ollama-cloud", Kind: providers.KindOpenAI, BaseURL: srv.URL + "/v1", APIKey: "test-key",
+	}})
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	models, errs := router.RemoteModels(context.Background())
+	if len(errs) != 0 || len(models) != 1 || models[0].Name != "ollama-cloud/gemma4:31b" {
+		t.Fatalf("models: %v, errors: %v", models, errs)
+	}
+	checkDone(t, runAgent(t, router, models[0].Name))
+}

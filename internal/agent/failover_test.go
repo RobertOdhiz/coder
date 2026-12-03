@@ -147,3 +147,37 @@ func TestFailoverDeclinedStops(t *testing.T) {
 		t.Fatalf("done %+v after %d questions", d, len(qs))
 	}
 }
+
+func TestFailoverSkipsModelsThatAlreadyFailed(t *testing.T) {
+	client := &flaky{
+		fail:   map[string]int{"groq/llama": -1, "gemini/pro": -1},
+		reason: ollama.OutOfQuota,
+	}
+	a := &Agent{Client: client, Model: "groq/llama"}
+	a.Alternatives = func(current string) []Alternative {
+		if current == "groq/llama" {
+			return []Alternative{{Model: "gemini/pro"}}
+		}
+		return []Alternative{{Model: "groq/llama"}, {Model: "local", Local: true}}
+	}
+	events := make(chan Event, 8)
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.chat(context.Background(), ollama.ChatRequest{
+			Messages: []ollama.Message{{Role: "system", Content: "test"}},
+		}, nil, events)
+		done <- err
+		close(events)
+	}()
+	for event := range events {
+		if question, ok := event.(EvQuestion); ok {
+			question.Reply <- recommended(question.Options)
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(client.calls, ","); got != "groq/llama,gemini/pro,local" {
+		t.Fatalf("models called: %s", got)
+	}
+}

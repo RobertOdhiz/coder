@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,7 +65,7 @@ func (c *OpenAI) Chat(ctx context.Context, req ollama.ChatRequest, onToken func(
 		if !q.noTemperature {
 			body["temperature"] = req.Options.Temperature
 		}
-		if len(req.Format) > 0 && !q.noJSONMode {
+		if len(req.Format) > 0 && !q.noJSONMode && c.Name != ollamaCloud {
 			body["response_format"] = map[string]string{"type": "json_object"}
 		}
 		res, status, msg, err := c.stream(ctx, body, onToken)
@@ -184,6 +185,26 @@ type usage struct {
 
 // Models lists the chat models the service offers.
 func (c *OpenAI) Models(ctx context.Context) ([]string, error) {
+	if c.Name == ollamaCloud {
+		var catalog struct {
+			Models []struct {
+				Name         string   `json:"name"`
+				Capabilities []string `json:"capabilities"`
+			} `json:"models"`
+		}
+		url := strings.TrimSuffix(c.BaseURL, "/v1") + "/api/tags"
+		if err := getJSON(ctx, c.HTTP, url, map[string]string{"Authorization": "Bearer " + c.Key}, &catalog); err != nil {
+			return nil, fmt.Errorf("%s: %w", c.Name, err)
+		}
+		var ids []string
+		for _, model := range catalog.Models {
+			if model.Name != "" && (slices.Contains(model.Capabilities, "completion") || len(model.Capabilities) == 0 && chatModel(model.Name)) {
+				ids = append(ids, model.Name)
+			}
+		}
+		return ids, nil
+	}
+
 	var out struct {
 		Data []struct {
 			ID string `json:"id"`

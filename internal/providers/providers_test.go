@@ -449,7 +449,7 @@ func TestStoreAndRollout(t *testing.T) {
 			stable = append(stable, p.Name)
 		}
 	}
-	if strings.Join(stable, ",") != "anthropic,gemini,openai,groq" {
+	if strings.Join(stable, ",") != "anthropic,gemini,openai,groq,ollama-cloud" {
 		t.Fatalf("rolled-out providers changed: %v", stable)
 	}
 }
